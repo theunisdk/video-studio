@@ -120,6 +120,19 @@ timeout, with no `result.json`, has died (out of memory, say); T1's poll reports
 | `qa_failed` | the existing ffprobe QA fails | the problems it lists |
 | `capture_failed`, `voice_unavailable`, `voice_failed` | as above | the cause |
 | `timeout` | within 30 s of the Lambda limit | the phase it reached |
+| `credentials_expired` | the job's credentials expire before the op could finish (below) | the expiry and the time the op started |
+
+**Expired credentials.** The per-job credentials (the credential boundary, below) come from role chaining, so
+they last at most an hour, and a job can start after they ran out (an invocation queued behind others, a retry).
+Before any work, the handler compares their expiry, which the event carries, with the function's timeout:
+
+- if they last at least the timeout plus a minute, the op runs, and no S3 call in it can meet an expired token;
+- if they are still valid but expire sooner, the op writes `credentials_expired` as its result and stops;
+- if they have already expired, nothing can be written to S3. The handler fails the invocation with the error
+  type `credentials_expired`, which Lambda passes to the function's on-failure destination for an asynchronous
+  call. A poll that finds no `status.json` once the expiry has passed reports `credentials_expired` too.
+
+So an expired job never shows up as `timeout`, an S3 access error or a job that is still running.
 
 **The work folder.** Each job runs in `/tmp/job-<jobId>/`, laid out like the repo, so the existing script code
 runs with its relative paths: `src/` copied from the image (under 1 MB), `node_modules` a symlink to the image's,
@@ -397,7 +410,7 @@ Pending T1's contract (`video-module-spec`). The runtime needs it to say:
 
 - how an op is invoked (asynchronously) and with what event: the op, a job id, the video id, the S3 bucket and
   the video's and job's prefixes, the archive's key, the op's own inputs (URLs, the voice, frames), and the
-  per-job credentials scoped to those two prefixes (the credential boundary in goal 2);
+  per-job credentials scoped to those two prefixes, with their expiry (the credential boundary in goal 2);
 - the S3 layout: per video (`research/`, `audio/`, `voice.json`, renders by version, kept between jobs so
   revisions reuse clips) and per job (`project.tar.gz`, `status.json`, `result.json`, stills, frames), and their
   lifetimes;
@@ -448,6 +461,8 @@ Pending T1's contract (`video-module-spec`). The runtime needs it to say:
   - `stills` of a project that imports `./leak.png!=!/proc/self/environ`, one with an inline loader, one with an
     absolute import and one with ``import(`../../${x}`)`` each fail with `bundle_error`, and no bundle output
     contains the environment;
+  - an op whose credentials expire within its function's timeout returns `credentials_expired`, and one whose
+    credentials have already expired fails its invocation with that error type;
   - an S3 call outside the job's and video's prefixes with the event's credentials is denied, and the
     `video-studio` execution role's credentials are denied on the bucket;
   - `guide` returns the guide's key, and the guide's commit matches the image's;
