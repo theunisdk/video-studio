@@ -21,8 +21,8 @@ writes from, and how the image is built at a pinned commit.
 
 **The contract.** The seams between the three sides are fixed by Concierge's contract `concierge-video/1`,
 `docs/superpowers/specs/2026-12-05-concierge-video-contract.md` at concierge commit
-`1db7e5ac59995e75a8bdef0b75682eb79e85f6b4`, sha256
-`a79ae194a543529da4e9fd9804eb05ffad5598c8a99adc0ef46b676f14c61788`. This spec adopts it and cites it by section
+`55ab288f011fb682260512c9f228b9c3430e150c`, sha256
+`f1f9848ebc5d9b27d8e59ac7dc02bbb4e4e226c780a6e7d25bbb88cdf1107ea8`. This spec adopts it and cites it by section
 (contract §4.3 and so on). It uses the contract's words: a **project** is one video (`videos/<id>/` locally), an
 **op** is one invocation of the runtime on a project. The **project archive** is the agent's files for it.
 
@@ -153,7 +153,9 @@ for `render` every 10%, the local `render N%` lines; `log`, the op's own log for
 `log_bytes` by keeping its head and tail around a line that says how many bytes were cut; the outputs; and
 `result.json` **last**, after every output, naming each slot written with its exact bytes and sha256, with the
 op's facts when `ok` is `true`, and `{}` facts and a `failure` when it is `false`. `runtime.commit` is the image's
-`VIDEO_STUDIO_COMMIT`. A failed op writes at least `log` and `result`.
+`VIDEO_STUDIO_COMMIT`. A failed op writes at least `log` and `result`. The runtime writes only to its event's
+slots: Lambda can deliver an async event twice, and a duplicate run writes the same keys again, which changes
+nothing a link serves (contract §5.2 pins each link to the version Concierge recorded).
 
 **Failure kinds.** The runtime reports the sixteen kinds in the first fifteen rows of contract §2.5
 (`invalid_event` and `op_not_allowed` share a row). `diagnostics` follow contract §4.4: at most 30, each
@@ -508,7 +510,7 @@ duration limit is a ceiling, not a target.
 
 ## Constraints
 
-- The contract `concierge-video/1` (concierge `1db7e5ac`, sha256 `a79ae194…c61788`). A change to it goes through
+- The contract `concierge-video/1` (concierge `55ab288f`, sha256 `f1f9848e…1107ea8`). A change to it goes through
   the PM (contract, Status).
 - This repo's `CLAUDE.md`: no video other than the two public examples is committed, renders never overwrite,
   no keys in files, `pnpm typecheck` before rendering. The runtime, the guide and the docs name no client, brand
