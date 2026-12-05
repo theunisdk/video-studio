@@ -26,7 +26,7 @@ export async function download(
     const counter = new Transform({
       transform(chunk: Buffer, _enc, cb) {
         seen += chunk.length;
-        if (maxBytes && seen > maxBytes.limit) cb(new OpFailure("limit_exceeded", [{ message: `${maxBytes.key}: over ${maxBytes.limit} bytes` }]));
+        if (maxBytes && seen > maxBytes.limit) cb(new OpFailure("limit_exceeded", [{ message: `${maxBytes.key}: ${seen}+ bytes, over the limit of ${maxBytes.limit}` }]));
         else cb(null, chunk);
       },
     });

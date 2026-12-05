@@ -106,7 +106,8 @@ test("download past maxBytes is limit_exceeded naming the key, the value and the
     download(`${base}/big`, path.join(dir, "f"), "input.archive", { key: "archive_bytes", limit: 50 }),
   );
   assert.equal(f.kind, "limit_exceeded");
-  assert.equal(f.diagnostics[0].message, "archive_bytes: over 50 bytes");
+  const m = /^archive_bytes: (\d+)\+ bytes, over the limit of 50$/.exec(f.diagnostics[0].message);
+  assert.ok(m && Number(m[1]) > 50, f.diagnostics[0].message);
 });
 
 test("download within maxBytes succeeds", async () => {
