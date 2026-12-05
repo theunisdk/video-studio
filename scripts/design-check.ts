@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { getAvailableFonts } from "@remotion/google-fonts/index";
 import { designFiles, type Design, type FontToken } from "../src/video/design";
 import { hasWordTimings } from "../src/video/timeline";
-import type { VideoEntry } from "../src/video/registry";
+import type { VideoInfo } from "../src/video/registry";
 
 export type DesignCheck = { errors: string[]; warnings: string[]; notes: string[] };
 
@@ -40,7 +40,7 @@ const sourceFiles = (dir: string): string[] =>
     e.isDirectory() ? (skipDirs.has(e.name) ? [] : sourceFiles(join(dir, e.name))) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : [],
   );
 
-export const checkDesign = async (video: VideoEntry): Promise<DesignCheck> => {
+export const checkDesign = async (video: VideoInfo): Promise<DesignCheck> => {
   const errors: string[] = [];
   const warnings: string[] = [];
   const notes: string[] = [];

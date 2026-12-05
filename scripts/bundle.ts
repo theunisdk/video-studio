@@ -3,7 +3,7 @@
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
-import { bundle } from "@remotion/bundler";
+import { bundle, type WebpackOverrideFn } from "@remotion/bundler";
 
 const BUNDLE_PREFIX = "remotion-webpack-bundle-";
 const owned = new Set<string>();
@@ -42,5 +42,5 @@ export const removeOnExit = (dir: string) => {
 };
 
 // onDirectoryCreated fires before webpack runs, so a bundle that fails to compile is removed too.
-export const bundleForRender = () =>
-  bundle({ entryPoint: resolve("src/index.ts"), publicDir: resolve("videos"), onDirectoryCreated: removeOnExit });
+export const bundleForRender = (options?: { webpackOverride?: WebpackOverrideFn; enableCaching?: boolean }) =>
+  bundle({ entryPoint: resolve("src/index.ts"), publicDir: resolve("videos"), onDirectoryCreated: removeOnExit, ...options });

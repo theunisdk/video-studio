@@ -279,10 +279,24 @@ const toMp3 = (samples: Float32Array): Buffer =>
     { input: Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength), maxBuffer: 256 << 20 },
   );
 
+/** The SHA-256 of a voice file, by voice name. */
+const voiceSha = (name: string): string => {
+  const voices: Record<string, string> = JSON.parse(engineFile("voices.json").toString());
+  if (!voices[name]) throw new Error(`Kokoro has no voice "${name}". Voices: ${Object.keys(voices).join(", ")}`);
+  return voices[name];
+};
+
+/** Installs the engine and downloads the model, the tokenizer and the named voices into the cache. */
+export const kokoroPrefetch = async (voices: string[]): Promise<void> => {
+  const shas = voices.map(voiceSha);
+  loadEngine();
+  for (const [name, sha256] of Object.entries(FILES)) await fetchFile(name, sha256);
+  for (const [i, name] of voices.entries()) await fetchFile(`voices/${name}.bin`, shas[i]);
+};
+
 /** Voices every text with one load of the model. */
 export const kokoroSynthesize = async (voice: KokoroVoice, texts: string[]): Promise<Map<string, KokoroClip>> => {
-  const voices: Record<string, string> = JSON.parse(engineFile("voices.json").toString());
-  if (!voices[voice.voice]) throw new Error(`Kokoro has no voice "${voice.voice}". Voices: ${Object.keys(voices).join(", ")}`);
+  const sha = voiceSha(voice.voice);
   const { ort, phonemizer } = loadEngine();
   const lang = kokoroLang(voice);
   const langs = [...new Set((await phonemizer.list_voices()).flatMap((v) => v.languages.map((l) => l.name)))];
@@ -295,7 +309,7 @@ export const kokoroSynthesize = async (voice: KokoroVoice, texts: string[]): Pro
 
   const model = await fetchFile("onnx/model.onnx", FILES["onnx/model.onnx"]);
   const vocab: Record<string, number> = JSON.parse(readFileSync(await fetchFile("tokenizer.json", FILES["tokenizer.json"]), "utf8")).model.vocab;
-  const raw = readFileSync(await fetchFile(`voices/${voice.voice}.bin`, voices[voice.voice]));
+  const raw = readFileSync(await fetchFile(`voices/${voice.voice}.bin`, sha));
   const styles = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
   const session = await ort.InferenceSession.create(model, { executionProviders: ["cpu"] });
 

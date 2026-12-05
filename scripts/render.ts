@@ -5,13 +5,12 @@
 // with loudness-normalised audio, writes captions (.srt) and the narration script (.md),
 // then checks the MP4 with ffprobe. A passed render also keeps the sources that made it
 // (videos/<id>/versions/<name>/) and its contact sheet (out/<id>/contacts/<name>.jpg).
-import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
-import { buildCues, toSrt } from "../src/video/captions";
+import { selectComposition } from "@remotion/renderer";
 import { bundleForRender } from "./bundle";
 import { checkDesign } from "./design-check";
+import { defaultStillFrames, renderAndCheck, renderStills, RenderStepError, writeCaptions, writeScript } from "./render-lib";
 import { loadVideos } from "./videos";
 import { copySources } from "./versions";
 
@@ -38,8 +37,6 @@ if (designCheck.errors.length) throw new Error(`design in videos/${video.videoId
 
 const outDir = resolve("out", video.id);
 const stillDir = join(outDir, "stills");
-rmSync(stillDir, { recursive: true, force: true });
-mkdirSync(stillDir, { recursive: true });
 
 const chromiumOptions = { gl: "swangle" as const };
 const serveUrl = await bundleForRender();
@@ -54,18 +51,8 @@ const stillFrames =
         if (!Number.isInteger(n) || n < 0 || n >= timeline.durationInFrames) throw new Error(`--frames: "${f}" is not a frame between 0 and ${timeline.durationInFrames - 1}`);
         return n;
       })
-    : timeline.scenes.map((s) => s.from + Math.floor(s.durationInFrames * 0.6)).concat(timeline.durationInFrames - 1);
-for (const frame of stillFrames) {
-  const output = join(stillDir, `f${String(frame).padStart(5, "0")}.jpg`);
-  await renderStill({ serveUrl, composition, frame, output, imageFormat: "jpeg", jpegQuality: 85, inputProps, chromiumOptions, scale: 0.5 });
-  console.log(`still ${output}`);
-}
-const stills = readdirSync(stillDir).filter((f) => f.endsWith(".jpg")).length;
-execFileSync("ffmpeg", [
-  "-v", "error", "-y", "-framerate", "1", "-pattern_type", "glob", "-i", join(stillDir, "f*.jpg"),
-  "-vf", `tile=3x${Math.ceil(stills / 3)}:padding=6:color=white`, "-frames:v", "1", join(stillDir, "contact.jpg"),
-]);
-console.log(`contact sheet ${join(stillDir, "contact.jpg")}`);
+    : defaultStillFrames(timeline);
+await renderStills({ serveUrl, composition, inputProps, frames: stillFrames, dir: stillDir });
 if (stillsOnly) process.exit(0);
 
 const placeholders = timeline.scenes.filter((s) => s.placeholder).map((s) => s.id);
@@ -89,72 +76,20 @@ const version = Math.max(0, ...taken.map((f) => Number(new RegExp(`^${stem}-v(\\
 const name = `${stem}-v${version}`;
 const output = join(outDir, `${name}.mp4`);
 if (existsSync(output)) throw new Error(`${output} already exists`);
-const rawVideo = join(outDir, "render.raw.mp4");
-const candidate = join(outDir, "render.candidate.mp4");
-const cleanup = () => [rawVideo, candidate].forEach((f) => rmSync(f, { force: true }));
-const fail = (message: string): never => {
-  cleanup();
-  console.error(`QA FAILED: ${message}`);
-  process.exit(1);
-};
 const started = Date.now();
-let lastLogged = -1;
+let result: Awaited<ReturnType<typeof renderAndCheck>>;
 try {
-await renderMedia({
-  serveUrl,
-  composition,
-  codec: "h264",
-  audioCodec: "aac",
-  outputLocation: rawVideo,
-  inputProps,
-  chromiumOptions,
-  imageFormat: "jpeg",
-  jpegQuality: 92,
-  onProgress: ({ progress }) => {
-    const pct = Math.floor(progress * 10) * 10;
-    if (pct !== lastLogged) console.log(`render ${pct}%`), (lastLogged = pct);
-  },
-});
+  result = await renderAndCheck({ serveUrl, composition, inputProps, info: video, outDir, output, onProgress: (pct) => console.log(`render ${pct}%`) });
 } catch (e) {
-  fail(`render failed: ${(e as Error).message}`);
+  if (!(e instanceof RenderStepError)) throw e;
+  console.error(`QA FAILED: ${e.message}`);
+  process.exit(1);
 }
+if (!preview) writeCaptions(video, join(outDir, `${name}.srt`));
+if (!preview) writeScript(video, join(outDir, `${name}.md`));
 
-// -16 LUFS is the usual web/mobile delivery target; the video stream is copied untouched.
-try {
-  execFileSync("ffmpeg", [
-    "-v", "error", "-y", "-i", rawVideo, "-c:v", "copy",
-    "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", candidate,
-  ]);
-} catch (e) {
-  fail(`loudness pass failed: ${(e as Error).message}`);
-}
-
-const probe = JSON.parse(
-  execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate", "-of", "json", candidate]).toString(),
-) as { format: { duration: string }; streams: { codec_type: string; codec_name: string; width?: number; height?: number; r_frame_rate?: string }[] };
-const v = probe.streams.find((s) => s.codec_type === "video");
-const a = probe.streams.find((s) => s.codec_type === "audio");
-const expected = timeline.durationInFrames / timeline.fps;
-const duration = Number(probe.format.duration);
-const problems = [
-  !v && "no video stream",
-  !a && "no audio stream",
-  v && (v.width !== video.width || v.height !== video.height) && `size ${v.width}x${v.height}`,
-  v && v.r_frame_rate !== `${timeline.fps}/1` && `fps ${v.r_frame_rate}`,
-  (!Number.isFinite(duration) || Math.abs(duration - expected) > 0.2) && `duration ${duration.toFixed(2)}s, expected ${expected.toFixed(2)}s`,
-].filter(Boolean);
-
-if (problems.length) fail(problems.join("; "));
-
-renameSync(candidate, output);
-cleanup();
-if (!preview) writeFileSync(join(outDir, `${name}.srt`), toSrt(buildCues(timeline), timeline.fps));
-if (!preview) writeFileSync(
-  join(outDir, `${name}.md`),
-  `# ${video.title}\n\n` + timeline.scenes.map((s) => `## ${s.kicker || s.headline || s.id}\n\n${s.narration}\n`).join("\n"),
-);
-
-console.log(`rendered ${output} in ${((Date.now() - started) / 1000).toFixed(0)}s: ${duration.toFixed(2)}s ${v?.codec_name} ${v?.width}x${v?.height} ${a?.codec_name}`);
+const { seconds, video: v, audio: a } = result;
+console.log(`rendered ${output} in ${((Date.now() - started) / 1000).toFixed(0)}s: ${seconds.toFixed(2)}s ${v.codec} ${v.width}x${v.height} ${a.codec}`);
 console.log(`QA passed: streams, size, fps and duration match the timeline; voiced by ${timeline.voice.label}${timeline.voice.override ? " (one-off)" : ""}`);
 
 // Keep what made this version, so any earlier look can be restored (pnpm restore) and rendered again.

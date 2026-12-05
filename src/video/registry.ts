@@ -20,8 +20,10 @@ export type VideoEntry = {
   Component: React.FC<VideoProps>;
 };
 
-/** One composition from a video's video.json, the voice.json written by `pnpm voice`, and its scene component. */
-export const defineVideo = (specJson: unknown, voiceJson: unknown, Component: VideoEntry["Component"], variant?: string): VideoEntry => {
+export type VideoInfo = Omit<VideoEntry, "Component">;
+
+/** A composition's data from its video.json and voice.json, without the scene component, so Node can read it. */
+export const videoInfo = (specJson: unknown, voiceJson: unknown, variant?: string): VideoInfo => {
   const spec = videoSchema.parse(specJson);
   const voice = voiceManifestSchema.parse(voiceJson);
   return {
@@ -33,6 +35,11 @@ export const defineVideo = (specJson: unknown, voiceJson: unknown, Component: Vi
     timeline: buildTimeline(spec, voice),
     ...(spec.design ? { design: spec.design } : {}),
     ...(spec.series ? { series: spec.series } : {}),
-    Component,
   };
 };
+
+/** One composition from a video's video.json, the voice.json written by `pnpm voice`, and its scene component. */
+export const defineVideo = (specJson: unknown, voiceJson: unknown, Component: VideoEntry["Component"], variant?: string): VideoEntry => ({
+  ...videoInfo(specJson, voiceJson, variant),
+  Component,
+});
