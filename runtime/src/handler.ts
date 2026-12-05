@@ -208,6 +208,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
   };
 
   let doc: ResultDoc | null = null;
+  let unwritten = false;
   try {
     if (event) {
       try {
@@ -239,13 +240,13 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
       doc = buildResult({ echo, commit, fn, elapsedMs: Date.now() - started, outputs, facts, failure, workDir: W, secrets });
       const resultFile = join(W, "result.json");
       writeFileSync(resultFile, JSON.stringify(doc));
-      await upload(slots.result, resultFile, "slots.result").catch(() => {});
+      await upload(slots.result, resultFile, "slots.result").catch(() => (unwritten = true));
     }
   } finally {
     clearTimeout(timer);
     wipeTmp();
   }
-  console.log(JSON.stringify({ op: echo.op, op_id: echo.op_id, outcome: failure?.kind ?? "ok", elapsed_ms: Date.now() - started }));
+  console.log(JSON.stringify({ op: echo.op, op_id: echo.op_id, outcome: unwritten ? "result_unwritten" : (failure?.kind ?? "ok"), elapsed_ms: Date.now() - started }));
   return doc;
 }
 
