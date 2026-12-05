@@ -10,9 +10,14 @@ export const bangGuard = (projectDir: string): WebpackOverrideFn => (config) => 
     const rel = where(issuer);
     return issuer !== "" && rel !== "" && rel.split(sep)[0] !== ".." && !isAbsolute(rel);
   };
-  const refuse = (issuer: string, request: string) => new Error(`${where(issuer)}: import "${request}" uses "!", which projects may not`);
   const plugin: Plugin = (compiler) => {
     compiler.hooks.compilation.tap("bang-guard", (compilation, { normalModuleFactory, contextModuleFactory }) => {
+      // Pushed as well as thrown: webpack downgrades a thrown error to a warning for a require inside try/catch.
+      const refuse = (issuer: string, request: string) => {
+        const error = new Error(`${where(issuer)}: import "${request}" uses "!", which projects may not`);
+        compilation.errors.push(error as (typeof compilation.errors)[number]);
+        return error;
+      };
       normalModuleFactory.hooks.beforeResolve.tap("bang-guard", ({ request, contextInfo }) => {
         if (request.includes("!") && inProject(contextInfo.issuer)) throw refuse(contextInfo.issuer, request);
       });

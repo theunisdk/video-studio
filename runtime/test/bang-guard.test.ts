@@ -37,6 +37,7 @@ function bundleProject(extra: string): { status: number | null; output: string; 
 const refused: [string, string][] = [
   ["a match resource", `import url from "./leak.png!=!/proc/self/environ";\nconsole.log(url);\n`],
   ["an inline loader", `import x from "!!./components/x.ts!./video.json";\nconsole.log(x);\n`],
+  ["a require inside try/catch", `try { console.log(require("!!./components/x.ts!./video.json")); } catch {}\n`],
   ["a context request", `console.log(require.context("!!./components/x.ts!./assets", false, /x/));\n`],
 ];
 
