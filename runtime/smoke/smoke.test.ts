@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -230,6 +230,13 @@ async function assertIdle(name: string) {
   assert.equal((await dockerAsync("exec", "--user", "1000:1000", name, "ls", "-A", "/tmp")).stdout, "", "/tmp is not empty after the op");
 }
 
+async function assertFrames(r: Ran) {
+  const dir = await untar(await store.get(r.m.keys.out), `stills-${r.m.event.project_id}-${r.m.opId}`);
+  const files = readdirSync(dir);
+  assert.equal(files.filter((f) => /^f\d+\.jpg$/.test(f)).length, r.doc.facts.frames);
+  assert.ok(files.includes("contact.jpg"), "out has no contact.jpg");
+}
+
 let gsArchive: Buffer;
 let gsResearch: Buffer;
 let gs: Project;
@@ -301,6 +308,7 @@ test("1. capture: one page, a second capture's own pages, unreachable URLs", LON
 
   const c = await run("studio", "capture", { project: p, params: { urls: ["https://nonexistent.invalid"] } });
   assert.equal(kind(c), "capture_failed");
+  assert.ok(c.doc.failure!.diagnostics.length > 0);
   for (const d of c.doc.failure!.diagnostics) assert.ok(!d.message.includes("://"), d.message);
 });
 
@@ -318,6 +326,7 @@ test("2. voice: getting-started with Kokoro, cached rerun, refused voices", LONG
 
   const again = await run("voice", "voice", { project: gs });
   assert.equal(kind(again), "ok", await again.text("log"));
+  assert.ok(again.doc.facts.clips > 0);
   assert.equal(again.doc.facts.cached, again.doc.facts.clips);
 
   const eleven = JSON.parse(readFileSync(join(REPO, "videos/getting-started/video.json"), "utf8")).voice;
@@ -337,6 +346,8 @@ test("2. voice: getting-started with Kokoro, cached rerun, refused voices", LONG
 test("3. stills and render of getting-started; stills of tiny with stills_frames 5", LONG, async () => {
   const stills = await run("studio", "stills", { project: gs });
   assert.equal(kind(stills), "ok", await stills.text("log"));
+  assert.ok(stills.doc.facts.frames > 0);
+  await assertFrames(stills);
   console.log(`# stills getting-started: ${stills.wallMs} ms wall, elapsed_ms ${stills.doc.elapsed_ms}, facts ${JSON.stringify(stills.doc.facts)}`);
 
   const render = await run("studio", "render", { project: gs, params: { version: 1 } });
@@ -363,6 +374,7 @@ test("3. stills and render of getting-started; stills of tiny with stills_frames
   const nine = await run("studio", "stills", { project: t, limits: { stills_frames: 5 } });
   assert.equal(kind(nine), "ok", await nine.text("log"));
   assert.equal(nine.doc.facts.frames, 5);
+  await assertFrames(nine);
 });
 
 test("4. stills refuses bad projects and events", LONG, async () => {
@@ -415,26 +427,38 @@ test('5. imports with "!" fail bundle_error and the loader never runs', LONG, as
       writeFileSync(join(d, "assets/x.png"), "x");
       appendFileSync(join(d, "index.ts"), source);
     });
+    // Read through the container's root from the host: a docker exec racing the sweep is a root process it cannot kill.
+    const marker = `/proc/${docker("inspect", "-f", "{{.State.Pid}}", STUDIO)}/root/tmp/loader-ran`;
     let done = false;
     let samples = 0;
     let ran = false;
-    const r = await run("studio", "stills", {
-      project: p,
-      during: async () => {
-        void (async () => {
-          while (!done) {
-            const s = await dockerAsync("exec", "--user", "1000:1000", STUDIO, "test", "-e", "/tmp/loader-ran");
-            samples += 1;
-            if (s.code === 0) ran = true;
-            await sleep(250);
-          }
-        })();
-      },
-    });
-    done = true;
+    const sampleErrors: string[] = [];
+    let r: Ran;
+    try {
+      r = await run("studio", "stills", {
+        project: p,
+        during: async () => {
+          void (async () => {
+            while (!done) {
+              try {
+                statSync(marker);
+                ran = true;
+              } catch (e) {
+                if ((e as NodeJS.ErrnoException).code !== "ENOENT") sampleErrors.push(String((e as NodeJS.ErrnoException).code));
+              }
+              samples += 1;
+              await sleep(250);
+            }
+          })();
+        },
+      });
+    } finally {
+      done = true;
+    }
     assert.equal(kind(r), "bundle_error", `${source}: ${JSON.stringify(r.doc.failure)}`);
     assert.equal(ran, false, "the loader file ran");
     assert.ok(samples > 0);
+    assert.deepEqual(sampleErrors, [], "a sample of /tmp/loader-ran failed");
     assert.ok(!(await r.text("log")).includes("LOADER_EXECUTED"), "the op's log has the loader's marker");
   }
 });
@@ -466,6 +490,8 @@ test("6. /next from the page and the <Audio> source neither takes an event nor e
     }),
   ]).finally(() => stop.abort());
   console.log(`# /next probe render: ${kind(render)} in ${render.wallMs} ms, ${JSON.stringify(render.doc.failure ?? render.doc.facts)}`);
+  assert.ok(["ok", "render_error"].includes(kind(render)), `the probe render failed before rendering: ${JSON.stringify(render.doc.failure)}`);
+  assert.match(midOp, /^200 /, "the mid-op GET /next did not run");
   console.log(`# GET /next mid-op from inside the sandbox (status, request-id header, body op_id): ${midOp}; X-Amz in the op log: ${(await render.text("log")).includes("X-Amz")}`);
   assert.equal(render.doc.op_id, render.m.opId);
   assert.deepEqual(JSON.parse(render.response), render.doc, "the invocation's response is not this op's result");
