@@ -26,3 +26,7 @@ series/*
 # Local only
 notes/
 .backup/
+
+# Studio runtime: the guide is built into the image, the cache is local.
+runtime/guide.md
+runtime/.cache/
