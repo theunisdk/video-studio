@@ -1,0 +1,20 @@
+{
+  "id": "tiny",
+  "title": "A tiny test video",
+  "brief": "Nine short scenes for the runtime tests.",
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "voice": { "provider": "kokoro", "voice": "af_heart" },
+  "scenes": [
+    { "id": "one", "headline": "One", "narration": "This is scene one." },
+    { "id": "two", "headline": "Two", "narration": "This is scene two." },
+    { "id": "three", "headline": "Three", "narration": "This is scene three." },
+    { "id": "four", "headline": "Four", "narration": "This is scene four." },
+    { "id": "five", "headline": "Five", "narration": "This is scene five." },
+    { "id": "six", "headline": "Six", "narration": "This is scene six." },
+    { "id": "seven", "headline": "Seven", "narration": "This is scene seven." },
+    { "id": "eight", "headline": "Eight", "narration": "This is scene eight." },
+    { "id": "nine", "headline": "Nine", "narration": "This is scene nine." }
+  ]
+}

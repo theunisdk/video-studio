@@ -51,7 +51,7 @@ export type Harness = {
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export async function openBrowser(opts: BrowserOptions): Promise<Harness> {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ["--disable-dev-shm-usage"] });
   try {
     const context = await browser.newContext({
       baseURL: opts.baseURL,
