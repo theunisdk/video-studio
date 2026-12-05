@@ -557,7 +557,7 @@ test("9. CloudWatch lines carry only op, op_id, outcome and timings", async () =
   unwritten.event.slots.result.url = "http://127.0.0.1:1/";
   await invoke("studio", unwritten.event);
   const rie = [/^\d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2},\d{3} \[\w+\] \(rapid\) /, /^(START|END|REPORT) RequestId: /];
-  const outcomes = new Map<string, string>();
+  const seen = new Set<string>();
   let handlerLines = 0;
   for (const name of [STUDIO, VOICE]) {
     const logs = spawnSync("docker", ["logs", name], { encoding: "utf8", maxBuffer: 64 << 20 });
@@ -568,10 +568,10 @@ test("9. CloudWatch lines carry only op, op_id, outcome and timings", async () =
       const v = JSON.parse(line);
       assert.deepEqual(Object.keys(v), ["op", "op_id", "outcome", "elapsed_ms"], line);
       assert.ok(typeof v.op === "string" && typeof v.op_id === "string" && typeof v.outcome === "string" && Number.isInteger(v.elapsed_ms), line);
-      outcomes.set(v.op_id, v.outcome);
+      seen.add(`${name} ${v.op_id} ${v.outcome}`);
     }
   }
   assert.ok(handlerLines > 0);
-  assert.equal(outcomes.get(unwritten.opId), "result_unwritten", "an op whose result.json upload failed");
+  assert.ok(seen.has(`${STUDIO} ${unwritten.opId} result_unwritten`), "no result_unwritten line for the op whose result.json upload failed");
   assert.equal(execFileSync("sh", ["-c", `grep -r "client-s3" ${join(RUNTIME, "src")} || true`], { encoding: "utf8" }), "");
 });
