@@ -4,7 +4,10 @@
   "type": "module",
   "scripts": {
     "typecheck": "../node_modules/.bin/tsc -p .",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "guide": "node --import tsx src/guide.ts guide.md",
+    "build": "bash build.sh",
+    "smoke": "node --import tsx --test smoke/smoke.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-ssm": "3.1185.0",
