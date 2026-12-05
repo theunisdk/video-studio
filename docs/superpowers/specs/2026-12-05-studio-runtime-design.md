@@ -128,25 +128,64 @@ runs with its relative paths: `src/` copied from the image (under 1 MB), `node_m
 at the start. The image is read-only, so the bundle runs with webpack caching off (`enableCaching: false`;
 otherwise it writes into `node_modules/.cache`), `HOME` is `/tmp`, and the Kokoro cache is read from the image.
 
-**The agent's code never runs in the handler's Node process.** The local render `import()`s every
-`videos/<id>/index.ts` (`scripts/videos.ts`), which runs `Video.tsx` in Node. In the Lambda that process holds the
-role's AWS credentials, and the scene code is written by an agent that has read arbitrary websites. So the runtime
-builds the timeline from `video.json` and `voice.json` itself (`videoSchema`, `voiceManifestSchema`,
-`buildTimeline`: what `defineVideo` does, without the component), and only `tsc`, webpack and Chromium see the
-scene code. `tsc` and webpack only compile it, webpack for the browser (no Node built-ins), and the page has no
-credentials. Only the composition whose id is `video.json`'s `id` is rendered; variants in `index.ts` are not.
+**The credential boundary.** The agent's code is written by an agent that has read arbitrary websites, so the
+runtime treats it as hostile, and one caller's code must never reach another caller's videos. Keeping it out of
+the handler's Node process is not enough on its own: a probe on this repo showed why.
+
+- The local render `import()`s every `videos/<id>/index.ts` (`scripts/videos.ts`), which runs `Video.tsx` in
+  Node. The runtime does not: it builds the timeline from `video.json` and `voice.json` itself (`videoSchema`,
+  `voiceManifestSchema`, `buildTimeline`: what `defineVideo` does, without the component), and renders only the
+  composition whose id is `video.json`'s `id`.
+- `tsc` never runs the code it checks, and the runtime uses its own `tsconfig.json` (the archive cannot carry
+  one). Diagnostics are returned only for files in the project.
+- **webpack, though, runs in the Node process and reads whatever an import names.** Remotion's webpack config
+  turns any file whose path ends in `.png` into an emitted asset
+  (`@remotion/bundler/dist/shared-bundler-config.js:119-120`), and webpack's match-resource syntax lets an
+  import choose that path. With a probe `videos/zz-probe/index.ts` holding
+  `import url from "./leak.png!=!/proc/self/environ"`, `bundle()` (the same call as `scripts/bundle.ts`)
+  succeeded and wrote the bundling process's environment, marker variable included, into
+  `out/3bcab9b5c66a5511.png`, which the page can fetch and send anywhere. A Lambda's role credentials are in
+  that environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`). An inline loader
+  (`!!<path to a loader>!<file>`) reads files the same way, and an inline loader that names a file from the
+  archive would run the agent's own code in Node. Stripping the variables from a child process does not help:
+  every process in the sandbox runs as one user, so `/proc/<parent pid>/environ` is readable too.
+
+So the boundary is not "the credentials are unreachable" but "the credentials in reach are worth only this job":
+
+1. **Per-job credentials, minted outside the Lambda.** Concierge's tool-server, which is trusted, assumes a
+   `video-job` role for each op with a session policy that allows only `s3:GetObject` and `s3:PutObject` on this
+   video's prefix and this job's prefix (and `s3:ListBucket` on them by prefix condition), for at most an hour,
+   and passes the temporary credentials in the invoke event. The handler uses them for every S3 call and never
+   logs the event.
+2. **Execution roles that are worth nothing.** The `video-studio` function's execution role has no S3, SSM or
+   other permission beyond writing its own logs. The credentials Lambda puts in its environment can then do
+   nothing a leak would matter for. Minting the scoped credentials inside the Lambda would not work: the
+   execution role that could mint them is in the same readable environment as the agent's code.
+3. **No agent code in Node, enforced by webpack itself.** The runtime passes `bundle()` a `webpackOverride` that
+   adds a plugin on webpack's module factory, which fails the bundle (`bundle_error`) on any request with an
+   inline loader or match resource (`!`), a query, an absolute path, or a resolved file outside the work folder's
+   `videos/<id>/`, `src/` and `node_modules/`, and on any context module except `src/videos.ts`'s. webpack has
+   already parsed every import form (static, dynamic, `require`, `new URL(..., import.meta.url)`) by then, so
+   there is no source-text check to slip past.
+4. **One job per process.** The handler exits after each op, once its result is written, so a warm Lambda never
+   hands a process that ran one caller's bundle to the next caller. `/tmp` is cleared at the start of each op.
+
+With 1 and 2, a bypass of 3 or a Chromium exploit yields credentials for the caller's own video and job only,
+which that caller's agent can already write to. Other callers' videos, the ElevenLabs key and the rest of the
+account stay out of reach.
 
 **One image, two functions.** Concierge deploys the image as two Lambda functions (T1's Terraform):
 
-| Function | Ops | Memory, timeout, `/tmp` | ElevenLabs key | Network |
+| Function | Ops | Memory, timeout, `/tmp` | Execution role may | Network |
 |---|---|---|---|---|
-| `video-voice` | `voice` | 10,240 MB (6 vCPU, for Kokoro), 900 s, 2,048 MB | may read it | ElevenLabs |
-| `video-studio` | `guide`, `capture`, `stills`, `render` | 10,240 MB (6 vCPU), 1,800 s, 10,240 MB | no | captured sites, Google Fonts |
+| `video-voice` | `voice` | 10,240 MB (6 vCPU, for Kokoro), 900 s, 2,048 MB | read the ElevenLabs SSM parameter | ElevenLabs |
+| `video-studio` | `guide`, `capture`, `stills`, `render` | 10,240 MB (6 vCPU), 1,800 s, 10,240 MB | write its logs only | captured sites, Google Fonts |
 
-Both are x86_64 (goal 6), need outbound internet (the default for a Lambda outside a VPC) and read and write on
-the instance's video S3 prefix, nothing else. The split keeps the key out of the function that runs
-agent-written code and visits arbitrary sites. The handler refuses an op its function is not set up for
-(`VIDEO_OPS` in the environment).
+Both are x86_64 (goal 6), need outbound internet (the default for a Lambda outside a VPC), and reach S3 only
+with the per-job credentials. `voice` runs no agent code: it reads `video.json` through the schema and sends
+its narration text to the voice. Capture runs only the captured sites' scripts, inside Playwright's Chromium.
+So the one function whose role holds a secret never bundles or renders agent code. The handler refuses an op its
+function is not set up for (`VIDEO_OPS` in the environment).
 
 **The ElevenLabs key.** `video-voice` reads it from SSM when an ElevenLabs voice is asked for, from the parameter
 named in its environment, and passes it to the voice code as `ELEVENLABS_API_KEY` for that call only. It is never
@@ -267,9 +306,16 @@ Remotion's default concurrency: 199 s from the start of `renderMedia` to QA pass
 **What that gives a 3-minute video on Lambda.** 180 s at 3.2 min per minute is about 9.5 minutes of render, plus
 about a minute of typecheck, bundle and S3 copies, and a cold start of the 2.5 GB image (not measured; tens of
 seconds). A Lambda vCPU may be slower than a core here; at 1.4 times slower the render is about 13.5 minutes.
-Both fit the 1,800 s timeout with room, and the 15-minute ceiling Lambda had until November 2026 (AWS raised it
-to 30 minutes on 2026-11-19 for on-demand functions, synchronous and asynchronous) would only just hold the
-slower case. Remotion's `concurrency` is set explicitly to the vCPU count, measured by the builder, because its
+Both fit the 1,800 s timeout with room. The Lambda developer guide gives that maximum: "up to a maximum value of
+1,800 seconds (30 minutes)"
+(<https://docs.aws.amazon.com/lambda/latest/dg/configuration-timeout.html>), raised from 900 s on 2026-11-19
+(<https://aws.amazon.com/blogs/compute/announcing-30-minute-timeout-for-on-demand-aws-lambda-event-functions/>).
+
+**If a deployment is held to 900 s** (an old Terraform provider, say), the slower case does not fit, so the
+runtime's length limit drops from 180 s to 120 s: 120 s at 4.5 minutes per minute is 9 minutes of render, plus
+about a minute of checks and bundle, inside 900 s with room. The limit is one constant that follows the
+function's timeout (`too_long` names it). Splitting a render across invocations is chunked rendering, which is
+Remotion Lambda's job (below), not something to rebuild here. Remotion's `concurrency` is set explicitly to the vCPU count, measured by the builder, because its
 default is half the CPUs (3 on 6 vCPU).
 
 **Why not Remotion Lambda.** Its speed (a chunked render of a 3-minute video in a minute or two) is real, but:
@@ -350,7 +396,8 @@ limit, not the target.
 Pending T1's contract (`video-module-spec`). The runtime needs it to say:
 
 - how an op is invoked (asynchronously) and with what event: the op, a job id, the video id, the S3 bucket and
-  the video's and job's prefixes, the archive's key, and the op's own inputs (URLs, the voice, frames);
+  the video's and job's prefixes, the archive's key, the op's own inputs (URLs, the voice, frames), and the
+  per-job credentials scoped to those two prefixes (the credential boundary in goal 2);
 - the S3 layout: per video (`research/`, `audio/`, `voice.json`, renders by version, kept between jobs so
   revisions reuse clips) and per job (`project.tar.gz`, `status.json`, `result.json`, stills, frames), and their
   lifetimes;
@@ -370,7 +417,8 @@ Pending T1's contract (`video-module-spec`). The runtime needs it to say:
 
 - Anything heavy on the assistant box: Chromium, Kokoro, a bundle, `node_modules` or a typecheck.
 - The ElevenLabs key in an event, a log, a file, S3 or the function that runs agent-written code.
-- The agent's scene code running in a Node process that holds AWS credentials.
+- The agent's scene code running in a Node process, or any credential within its reach that can touch more
+  than its own video and job.
 - A failed op that reads like one with nothing to report: zero pages with no `failed` list, a dead job read as
   still running, a compile error reported as a render error.
 - A second copy of the content rules that drifts from `SKILL.md` or from the kit.
@@ -384,8 +432,8 @@ Pending T1's contract (`video-module-spec`). The runtime needs it to say:
 - The repo is public: the runtime code and Dockerfile are generic. Account ids, buckets, prefixes and parameter
   names come from the event and the environment Concierge sets.
 - Remotion `4.0.534`, and every new dependency pinned to an exact version.
-- Lambda limits: 1,800 s (on-demand functions since 2026-11-19; the Terraform AWS provider must be recent enough
-  to accept it), 10,240 MB of memory (6 vCPU), 10,240 MB of `/tmp`, 6 MB synchronous payloads, 10 GB images,
+- Lambda limits: 1,800 s (on-demand functions since 2026-11-19, see goal 6; the Terraform AWS provider must be
+  recent enough to accept it, or the length limit drops to 120 s), 10,240 MB of memory (6 vCPU), 10,240 MB of `/tmp`, 6 MB synchronous payloads, 10 GB images,
   1,024 processes and threads.
 - The relay caps a tool request at 16 KiB and a response at 512 KiB, and the agent's background task stops at
   45 minutes (pepperd `TASK_TIMEOUT_MAX_MS`).
@@ -397,6 +445,11 @@ Pending T1's contract (`video-module-spec`). The runtime needs it to say:
 - `pnpm runtime:build <commit>` produces the image, tagged with the commit, and `guide.md` names the same commit
   and is under 160 KB.
 - In the runtime interface emulator, against a scratch S3 prefix, the smoke test passes:
+  - `stills` of a project that imports `./leak.png!=!/proc/self/environ`, one with an inline loader, one with an
+    absolute import and one with ``import(`../../${x}`)`` each fail with `bundle_error`, and no bundle output
+    contains the environment;
+  - an S3 call outside the job's and video's prefixes with the event's credentials is denied, and the
+    `video-studio` execution role's credentials are denied on the bucket;
   - `guide` returns the guide's key, and the guide's commit matches the image's;
   - `capture` of one public page writes its files; `capture` of an unreachable URL fails with `capture_failed`;
   - `voice` of `getting-started` with Kokoro returns every scene with `timing: exact`;
