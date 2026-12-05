@@ -201,8 +201,7 @@ but never touches a project:
 3. When the child is done or the deadline nears, the handler, in this order: kills every process in the sandbox
    except itself and its ancestors (a detached process from one op could otherwise watch the next); uploads the
    outputs and the log through the slots; writes `result.json`; removes everything under `/tmp`; posts the result
-   to the Runtime API as the invocation's response; and only then asks `/next` for the next op. If the kill or the
-   removal fails, the handler exits instead of asking `/next`, so Lambda starts a fresh sandbox (wall 4).
+   to the Runtime API as the invocation's response; and only then asks `/next` for the next op.
 
 The image is read-only, so the bundle runs with webpack caching off (`enableCaching: false`; otherwise it writes
 into `node_modules/.cache`), Playwright finds its browser through `PLAYWRIGHT_BROWSERS_PATH` (not under `HOME`),
