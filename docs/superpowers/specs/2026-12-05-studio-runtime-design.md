@@ -120,19 +120,6 @@ timeout, with no `result.json`, has died (out of memory, say); T1's poll reports
 | `qa_failed` | the existing ffprobe QA fails | the problems it lists |
 | `capture_failed`, `voice_unavailable`, `voice_failed` | as above | the cause |
 | `timeout` | within 30 s of the Lambda limit | the phase it reached |
-| `credentials_expired` | the job's credentials expire before the op could finish (below) | the expiry and the time the op started |
-
-**Expired credentials.** The per-job credentials (the credential boundary, below) come from role chaining, so
-they last at most an hour, and a job can start after they ran out (an invocation queued behind others, a retry).
-Before any work, the handler compares their expiry, which the event carries, with the function's timeout:
-
-- if they last at least the timeout plus a minute, the op runs, and no S3 call in it can meet an expired token;
-- if they are still valid but expire sooner, the op writes `credentials_expired` as its result and stops;
-- if they have already expired, nothing can be written to S3. The handler fails the invocation with the error
-  type `credentials_expired`, which Lambda passes to the function's on-failure destination for an asynchronous
-  call. A poll that finds no `status.json` once the expiry has passed reports `credentials_expired` too.
-
-So an expired job never shows up as `timeout`, an S3 access error or a job that is still running.
 
 **The work folder.** Each job runs in `/tmp/job-<jobId>/`, laid out like the repo, so the existing script code
 runs with its relative paths: `src/` copied from the image (under 1 MB), `node_modules` a symlink to the image's,
@@ -163,29 +150,28 @@ the handler's Node process is not enough on its own: a probe on this repo showed
   archive would run the agent's own code in Node. Stripping the variables from a child process does not help:
   every process in the sandbox runs as one user, so `/proc/<parent pid>/environ` is readable too.
 
-So the boundary is not "the credentials are unreachable" but "the credentials in reach are worth only this job":
+So the boundary is not "the credentials are unreachable" but "nothing in reach is worth anything beyond this
+op":
 
-1. **Per-job credentials, minted outside the Lambda.** Concierge's tool-server, which is trusted, assumes a
-   `video-job` role for each op with a session policy that allows only `s3:GetObject` and `s3:PutObject` on this
-   video's prefix and this job's prefix (and `s3:ListBucket` on them by prefix condition), for at most an hour,
-   and passes the temporary credentials in the invoke event. The handler uses them for every S3 call and never
-   logs the event.
-2. **Execution roles that are worth nothing.** The `video-studio` function's execution role has no S3, SSM or
-   other permission beyond writing its own logs. The credentials Lambda puts in its environment can then do
-   nothing a leak would matter for. Minting the scoped credentials inside the Lambda would not work: the
-   execution role that could mint them is in the same readable environment as the agent's code.
+1. **Presigned URLs only.** Neither function's execution role has any S3 or KMS permission. Every read and write
+   the op makes is a presigned URL in the invoke event, minted by Concierge for this project and this op: GETs
+   pinned to object versions, and writes as presigned POSTs for one exact key with a size limit S3 enforces. The
+   handler does all S3 through those URLs, never through the SDK, and never logs the event.
+2. **Execution roles that are worth nothing.** `video-studio`'s role may write its own logs and nothing else;
+   `video-voice`'s may also read the one ElevenLabs parameter. The credentials Lambda puts in the environment
+   can then do nothing a leak would matter for.
 3. **No agent code in Node, enforced by webpack itself.** The runtime passes `bundle()` a `webpackOverride` that
    adds a plugin on webpack's module factory, which fails the bundle (`bundle_error`) on any request with an
    inline loader or match resource (`!`), a query, an absolute path, or a resolved file outside the work folder's
    `videos/<id>/`, `src/` and `node_modules/`, and on any context module except `src/videos.ts`'s. webpack has
    already parsed every import form (static, dynamic, `require`, `new URL(..., import.meta.url)`) by then, so
    there is no source-text check to slip past.
-4. **One job per process.** The handler exits after each op, once its result is written, so a warm Lambda never
+4. **One op per process.** The handler exits after each op, once its result is written, so a warm Lambda never
    hands a process that ran one caller's bundle to the next caller. `/tmp` is cleared at the start of each op.
 
-With 1 and 2, a bypass of 3 or a Chromium exploit yields credentials for the caller's own video and job only,
-which that caller's agent can already write to. Other callers' videos, the ElevenLabs key and the rest of the
-account stay out of reach.
+With 1 and 2, a bypass of 3 or a Chromium exploit yields the URLs of this one op: reads of the caller's own
+project and writes to this op's own keys. Other callers' videos, the ElevenLabs key and the rest of the account
+stay out of reach.
 
 **One image, two functions.** Concierge deploys the image as two Lambda functions (T1's Terraform):
 
@@ -195,7 +181,7 @@ account stay out of reach.
 | `video-studio` | `guide`, `capture`, `stills`, `render` | 10,240 MB (6 vCPU), 1,800 s, 10,240 MB | write its logs only | captured sites, Google Fonts |
 
 Both are x86_64 (goal 6), need outbound internet (the default for a Lambda outside a VPC), and reach S3 only
-with the per-job credentials. `voice` runs no agent code: it reads `video.json` through the schema and sends
+through the event's presigned URLs. `voice` runs no agent code: it reads `video.json` through the schema and sends
 its narration text to the voice. Capture runs only the captured sites' scripts, inside Playwright's Chromium.
 So the one function whose role holds a secret never bundles or renders agent code. The handler refuses an op its
 function is not set up for (`VIDEO_OPS` in the environment).
@@ -410,7 +396,7 @@ Pending T1's contract (`video-module-spec`). The runtime needs it to say:
 
 - how an op is invoked (asynchronously) and with what event: the op, a job id, the video id, the S3 bucket and
   the video's and job's prefixes, the archive's key, the op's own inputs (URLs, the voice, frames), and the
-  per-job credentials scoped to those two prefixes, with their expiry (the credential boundary in goal 2);
+  the presigned URLs for every read and write (the credential boundary in goal 2);
 - the S3 layout: per video (`research/`, `audio/`, `voice.json`, renders by version, kept between jobs so
   revisions reuse clips) and per job (`project.tar.gz`, `status.json`, `result.json`, stills, frames), and their
   lifetimes;
@@ -461,10 +447,8 @@ Pending T1's contract (`video-module-spec`). The runtime needs it to say:
   - `stills` of a project that imports `./leak.png!=!/proc/self/environ`, one with an inline loader, one with an
     absolute import and one with ``import(`../../${x}`)`` each fail with `bundle_error`, and no bundle output
     contains the environment;
-  - an op whose credentials expire within its function's timeout returns `credentials_expired`, and one whose
-    credentials have already expired fails its invocation with that error type;
-  - an S3 call outside the job's and video's prefixes with the event's credentials is denied, and the
-    `video-studio` execution role's credentials are denied on the bucket;
+  - the handler makes no S3 call except through the event's URLs, and both execution roles' credentials are
+    denied on the bucket;
   - `guide` returns the guide's key, and the guide's commit matches the image's;
   - `capture` of one public page writes its files; `capture` of an unreachable URL fails with `capture_failed`;
   - `voice` of `getting-started` with Kokoro returns every scene with `timing: exact`;
