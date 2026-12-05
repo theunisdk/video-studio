@@ -21,8 +21,8 @@ writes from, and how the image is built at a pinned commit.
 
 **The contract.** The seams between the three sides are fixed by Concierge's contract `concierge-video/1`,
 `docs/superpowers/specs/2026-12-05-concierge-video-contract.md` at concierge commit
-`55ab288f011fb682260512c9f228b9c3430e150c`, sha256
-`f1f9848ebc5d9b27d8e59ac7dc02bbb4e4e226c780a6e7d25bbb88cdf1107ea8`. This spec adopts it and cites it by section
+`77cd9cece10d28cd04e84593735d554cc2c53c86`, sha256
+`0dc7f14679a4aa587a74799cde63e65a501f42e0173fd7fa72e937225713f780`. This spec adopts it and cites it by section
 (contract §4.3 and so on). It uses the contract's words: a **project** is one video (`videos/<id>/` locally), an
 **op** is one invocation of the runtime on a project. The **project archive** is the agent's files for it.
 
@@ -131,8 +131,8 @@ only). The runtime holds none of these numbers itself and enforces what the even
 - **`render`**: the archive, `research` and `voice`, and `params.version`, the render's number, which Concierge
   counts (contract §4.3). Its files are named `<video.json id>-v<n>`, as locally. Runs the same checks, then
   renders the MP4 with the existing settings (H.264/AAC, JPEG 92, -16 LUFS) and the existing QA. The MP4 goes to
-  `video`, the SRT to `captions`, and `out` holds the manifest (goal 5), the `.md` script, the archive's
-  `NOTES.md` and the contact sheet, which the agent looks at instead of downloading the video. Facts
+  `video`, the SRT to `captions`, and `out` holds the manifest (goal 5), the `.md` script and the contact sheet,
+  which the agent looks at instead of downloading the video. Facts
   `{ width, height, fps, duration_s, version }`, with `version` the event's n.
 
 **Inputs that exist must load.** A key absent from `input` is state that does not exist yet (contract §7). A key
@@ -351,7 +351,6 @@ hand-off:
   "captions": { "bytes": 3120, "sha256": "…" },
   "files": {
     "script": "acme-onboarding-v3.md",
-    "notes": "NOTES.md",
     "contact": "contact.jpg"
   },
   "voice": { "provider": "kokoro", "label": "kokoro af_heart" },
@@ -368,8 +367,7 @@ hand-off:
   §5.1).
 - `voice.label` comes from the timeline, as the local `pnpm render` prints it.
 - `look` is the design block's `look`, or `null` without one.
-- The assumptions are the agent's own `NOTES.md`, copied from the archive into `out` as it is (`files.notes`,
-  `null` without one). No schema change.
+- The assumptions are the agent's own `NOTES.md`, which it already holds; the runtime does not copy it.
 - `warnings` are the runtime's own: the pause notes and design notes the local render prints.
 - `video.bytes` is also in the `video` link's answer, which delivery uses to choose between sending the file and
   posting the link.
@@ -500,7 +498,7 @@ duration limit is a ceiling, not a target.
 
 ## Constraints
 
-- The contract `concierge-video/1` (concierge `55ab288f`, sha256 `f1f9848e…1107ea8`). A change to it goes through
+- The contract `concierge-video/1` (concierge `77cd9cec`, sha256 `0dc7f146…713f780`). A change to it goes through
   the PM (contract, Status).
 - This repo's `CLAUDE.md`: no video other than the two public examples is committed, renders never overwrite,
   no keys in files, `pnpm typecheck` before rendering. The runtime, the guide and the docs name no client, brand
