@@ -276,8 +276,8 @@ no project code. An unset parameter name or a parameter that cannot be read is `
 ### 3. The project archive, and how errors come back
 
 The agent uploads its project as `project.tar.gz` to the slot `video_create` or `video_upload` gives it (contract
-§2.2, §3.1). The runtime fetches it from `input.archive` once, at the start of the op (whatever was last
-uploaded then, contract §2.2), and every check, the bundle and the render use that one copy. Its root is the
+§2.2, §3.1). The runtime fetches it from `input.archive` once, when the handler takes the event (process
+model, step 1; contract §2.2), and every check, the bundle and the render use that one copy. Its root is the
 project's folder, `videos/<id>/` locally:
 
 ```text
