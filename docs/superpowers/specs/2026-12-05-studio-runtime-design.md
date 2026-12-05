@@ -201,7 +201,8 @@ but never touches a project:
 3. When the child is done or the deadline nears, the handler, in this order: kills every process in the sandbox
    except itself and its ancestors (a detached process from one op could otherwise watch the next); uploads the
    outputs and the log through the slots; writes `result.json`; removes everything under `/tmp`; posts the result
-   to the Runtime API as the invocation's response; and only then asks `/next` for the next op.
+   to the Runtime API as the invocation's response; and only then asks `/next` for the next op. If the kill or the
+   removal fails, the handler exits instead of asking `/next`, so Lambda starts a fresh sandbox (wall 4).
 
 The image is read-only, so the bundle runs with webpack caching off (`enableCaching: false`; otherwise it writes
 into `node_modules/.cache`), Playwright finds its browser through `PLAYWRIGHT_BROWSERS_PATH` (not under `HOME`),
@@ -244,10 +245,12 @@ So the boundary is not "the credentials are unreachable" but "nothing in reach i
    also read the one ElevenLabs parameter, and the voice function never runs project code (wall 2: it reads
    `video.json` through the schema and sends its narration text to the voice). The credentials Lambda puts in
    the environment can then do nothing a leak would matter for.
-3. **No inline loaders from the project** (wall 1). The runtime passes `bundle()` a `webpackOverride` with one
-   hook on webpack's module factory: a request from a file in `videos/<id>/` that contains `!` (an inline loader
-   or a match resource) fails the bundle with `bundle_error`. The hook sees each request after webpack has parsed
-   it, whatever import form it came from. Reading files through `file:` or a path is left alone: what it can
+3. **No inline loaders from the project** (wall 1). The runtime passes `bundle()` a `webpackOverride` that
+   applies one rule on both of webpack's module factories: a request from a file in `videos/<id>/` that contains
+   `!` (an inline loader or a match resource) fails the bundle with `bundle_error`, and so does any context
+   request (`require.context`, `import.meta.webpackContext`, a template-literal `import()`) that contains `!`,
+   since a context module's elements reach the normal factory with no issuer. `src/videos.ts`'s
+   `require.context("../videos", ...)` has none. The rule sees each request after webpack has parsed it. Reading files through `file:` or a path is left alone: what it can
    reach is worth nothing beyond this op (1, 2 and 4).
 4. **Nothing survives an op** (wall 4): the process model above. One op's child, and anything it started, is
    dead and `/tmp` is empty before the next op's event is fetched.
@@ -535,8 +538,9 @@ duration limit is a ceiling, not a target.
     `max_duration_s`; `guide_mismatch` for another commit; `limit_exceeded` for more frames than
     `stills_frames`; a `render` without `params.version`, a `stills` without `input.archive`, or an event
     missing a `limits` key, fails `invalid_event`;
-  - `stills` of projects that import `./leak.png!=!/proc/self/environ` or `!!./components/x.ts!./video.json`
-    each fail `bundle_error`, and the loader file never runs;
+  - `stills` of projects that import `./leak.png!=!/proc/self/environ` or `!!./components/x.ts!./video.json`, or
+    call `require.context("!!./components/x.ts!./assets", false, /x/)`, each fail `bundle_error`, and the loader
+    file never runs;
   - a project whose page and whose `<Audio>` source GET `http://127.0.0.1:9001/2018-06-01/runtime/invocation/next`
     during the op neither receives another event nor ends the op early, in the emulator and again on Lambda;
   - an op with a `research` input that will not download fails `url_expired` or `internal`, not as if it were
@@ -568,7 +572,8 @@ duration limit is a ceiling, not a target.
 - After the probe in goal 2: the runtime's roles hold no S3 or KMS rights and every S3 access is a presigned URL in
   the event (contract §4.5).
 - With the owner's cuts: no `guide` op, no capture merge, no full-page JPEG, no frames pulled from the MP4, no
-  `stills.json`, and of the import guard only the rule against `!` in a project import, which keeps wall 1 true.
+  `stills.json`, and of the import guard only the rule against `!` in a project import or context request, which
+  keeps wall 1 true.
   The process sweep after each op stays.
 - `function_timeout_s` 1,800 with `max_duration_s` 180, or 900 with 120, sent as data in the event.
 - The render's version is numbered by Concierge and sent as `params.version`.
