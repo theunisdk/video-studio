@@ -31,11 +31,12 @@ const MAX_ITEMS = 30;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const positiveInt = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n > 0 ? n : undefined);
 
-export function scrubDiagnostics(items: Diagnostic[], workDir: string): Diagnostic[] {
+export function scrubDiagnostics(items: Diagnostic[], workDir: string, secrets: string[] = []): Diagnostic[] {
   const root = escape(workDir.replace(/\/+$/, ""));
   const prefixes = [new RegExp(`${root}/videos/[^/\\s]+/`, "g"), new RegExp(`${root}/`, "g")];
+  const hide = (s: string) => secrets.reduce((acc, k) => (k ? acc.split(k).join("<secret>") : acc), s);
   const strip = (s: string) =>
-    prefixes.reduce((acc, re) => acc.replace(re, ""), s.replace(/[\x00-\x1f\x7f-\x9f]/g, ""));
+    prefixes.reduce((acc, re) => acc.replace(re, ""), hide(s).replace(/[\x00-\x1f\x7f-\x9f]+/g, " ")).replace(/\s+/g, " ").trim();
 
   return items.slice(0, MAX_ITEMS).map((d) => {
     const message = strip(String(d.message))
@@ -44,8 +45,8 @@ export function scrubDiagnostics(items: Diagnostic[], workDir: string): Diagnost
       .slice(0, 500);
     const out: Diagnostic = { message };
     const file = typeof d.file === "string" ? strip(d.file).slice(0, 200) : "";
-    if (file && !file.startsWith("/") && /^[A-Za-z0-9._/-]+$/.test(file)) out.file = file;
-    const code = typeof d.code === "string" ? d.code.slice(0, 32) : "";
+    if (file && !file.startsWith("/") && !file.split("/").includes("..") && /^[A-Za-z0-9._/-]+$/.test(file)) out.file = file;
+    const code = typeof d.code === "string" ? hide(d.code).slice(0, 32) : "";
     if (code && /^[A-Za-z0-9_-]+$/.test(code)) out.code = code;
     const line = positiveInt(d.line);
     if (line) out.line = line;
