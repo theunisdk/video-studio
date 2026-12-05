@@ -101,12 +101,12 @@ test("download truncated body is internal", async () => {
   assert.equal(f.kind, "internal");
 });
 
-test("download past maxBytes is limit_exceeded naming the key", async () => {
+test("download past maxBytes is limit_exceeded naming the key, the value and the limit", async () => {
   const f = await failure(
     download(`${base}/big`, path.join(dir, "f"), "input.archive", { key: "archive_bytes", limit: 50 }),
   );
   assert.equal(f.kind, "limit_exceeded");
-  assert.match(f.diagnostics[0].message, /archive_bytes/);
+  assert.equal(f.diagnostics[0].message, "archive_bytes: over 50 bytes");
 });
 
 test("download within maxBytes succeeds", async () => {
