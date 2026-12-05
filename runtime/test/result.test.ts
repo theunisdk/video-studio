@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpFailure } from "../src/failure.js";
-import { buildResult } from "../src/handler.js";
+import { buildResult, cleanEcho } from "../src/handler.js";
 
 const COMMIT = "a".repeat(40);
 const sha = "b".repeat(64);
@@ -60,4 +60,19 @@ test("35 diagnostics become 30 and the document stays under 256 KiB", () => {
   });
   assert.equal(doc.failure?.diagnostics.length, 30);
   assert.ok(Buffer.byteLength(JSON.stringify(doc)) < 256 * 1024);
+});
+
+test("an echo that is not a known op or op id becomes empty", () => {
+  const doc = buildResult({
+    echo: { op: "x".repeat(100_000), op_id: "op_04; rm -rf" },
+    commit: COMMIT,
+    fn: "studio",
+    elapsedMs: 1,
+    outputs: {},
+    failure: new OpFailure("invalid_event", [{ message: "op: invalid" }]),
+    workDir: "/tmp/op-x",
+  });
+  assert.equal(doc.op, "");
+  assert.equal(doc.op_id, "");
+  assert.deepEqual(cleanEcho({ op: "render", op_id: "op_09" }), { op: "render", op_id: "op_09" });
 });

@@ -25,20 +25,20 @@ function table(): Map<number, Proc> {
 
 export async function sweepProcesses(): Promise<void> {
   const until = Date.now() + 5_000;
-  const unkillable = new Set<number>();
   for (;;) {
     const procs = table();
     const spare = new Set<number>();
     for (let pid = process.pid; pid > 0 && !spare.has(pid); pid = procs.get(pid)?.ppid ?? 0) spare.add(pid);
     const targets = [...procs].filter(
-      ([pid, p]) => !spare.has(pid) && !unkillable.has(pid) && p.state !== "Z" && !(p.flags & PF_KTHREAD),
+      ([pid, p]) => !spare.has(pid) && p.state !== "Z" && !(p.flags & PF_KTHREAD),
     );
-    if (!targets.length || Date.now() > until) return;
+    if (!targets.length) return;
+    if (Date.now() > until) throw new Error(`${targets.length} processes survived the sweep`);
     for (const [pid] of targets) {
       try {
         process.kill(pid, "SIGKILL");
       } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "EPERM") unkillable.add(pid);
+        if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw new Error(`cannot kill a process in the sandbox (${(e as NodeJS.ErrnoException).code})`);
       }
     }
     await sleep(50);

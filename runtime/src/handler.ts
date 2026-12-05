@@ -30,6 +30,13 @@ export type ResultDoc = {
   failure?: { kind: FailureKind; diagnostics: Diagnostic[] };
 };
 
+const OPS = ["capture", "voice", "stills", "render"];
+
+export const cleanEcho = (e: { op: string; op_id: string }) => ({
+  op: OPS.includes(e.op) ? e.op : "",
+  op_id: /^op_[0-9]{2}$/.test(e.op_id) ? e.op_id : "",
+});
+
 export function buildResult(o: {
   echo: { op: string; op_id: string };
   commit: string;
@@ -43,8 +50,8 @@ export function buildResult(o: {
 }): ResultDoc {
   return {
     contract: "concierge-video/1",
-    op: o.echo.op,
-    op_id: o.echo.op_id,
+    op: cleanEcho(o.echo).op,
+    op_id: cleanEcho(o.echo).op_id,
     ok: !o.failure,
     runtime: { commit: o.commit, function: o.fn },
     elapsed_ms: o.elapsedMs,
@@ -98,7 +105,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
 
   const parsed = parseEvent(raw, fn);
   const event: VideoEvent | undefined = "event" in parsed ? parsed.event : undefined;
-  const echo = event ? { op: event.op, op_id: event.op_id } : (parsed as { echo: { op: string; op_id: string } }).echo;
+  const echo = cleanEcho(event ? { op: event.op, op_id: event.op_id } : (parsed as { echo: { op: string; op_id: string } }).echo);
   const slots: Partial<Record<string, Slot | null>> = event ? event.slots : { result: slotOf(raw, "result"), log: slotOf(raw, "log") };
 
   let failure: OpFailure | undefined;
@@ -260,6 +267,8 @@ export async function main(): Promise<void> {
   if (!api) throw new Error("AWS_LAMBDA_RUNTIME_API is not set: the handler runs only inside Lambda");
   if (!["studio", "voice"].includes(process.env.CONCIERGE_VIDEO_FUNCTION ?? "")) throw new Error("CONCIERGE_VIDEO_FUNCTION must be studio or voice");
   if (!/^[0-9a-f]{40}$/.test(process.env.VIDEO_STUDIO_COMMIT ?? "")) throw new Error("VIDEO_STUDIO_COMMIT must be 40 hex");
+  await sweepProcesses();
+  wipeTmp();
   for (;;) {
     const next = await call(api, "GET", "/2018-06-01/runtime/invocation/next");
     const id = String(next.headers["lambda-runtime-aws-request-id"]);
