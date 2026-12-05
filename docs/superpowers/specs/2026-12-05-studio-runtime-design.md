@@ -21,8 +21,8 @@ writes from, and how the image is built at a pinned commit.
 
 **The contract.** The seams between the three sides are fixed by Concierge's contract `concierge-video/1`,
 `docs/superpowers/specs/2026-12-05-concierge-video-contract.md` at concierge commit
-`77cd9cece10d28cd04e84593735d554cc2c53c86`, sha256
-`0dc7f14679a4aa587a74799cde63e65a501f42e0173fd7fa72e937225713f780`. This spec adopts it and cites it by section
+`b3d0ce708403b343e2a96ea2af98de19d7117e81`, sha256
+`c988ac5e084ef3495c48218abed7d33b991dbe402683ffaf2eef9f5419514250`. This spec adopts it and cites it by section
 (contract §4.3 and so on). It uses the contract's words: a **project** is one video (`videos/<id>/` locally), an
 **op** is one invocation of the runtime on a project. The **project archive** is the agent's files for it.
 
@@ -500,7 +500,7 @@ duration limit is a ceiling, not a target.
 
 ## Constraints
 
-- The contract `concierge-video/1` (concierge `77cd9cec`, sha256 `0dc7f146…713f780`). A change to it goes through
+- The contract `concierge-video/1` (concierge `b3d0ce70`, sha256 `c988ac5e…9514250`). A change to it goes through
   the PM (contract, Status).
 - This repo's `CLAUDE.md`: no video other than the two public examples is committed, renders never overwrite,
   no keys in files, `pnpm typecheck` before rendering. The runtime, the guide and the docs name no client, brand
