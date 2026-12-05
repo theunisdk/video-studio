@@ -415,6 +415,10 @@ test('5. imports with "!" fail bundle_error and the loader never runs', LONG, as
     '// @ts-ignore\nimport url from "./leak.png!=!/proc/self/environ";\nconsole.log(url);\n',
     '// @ts-ignore\nimport x from "!!./components/x.ts!./video.json";\nconsole.log(x);\n',
     '// @ts-ignore\nconsole.log(require.context("!!./components/x.ts!./assets", false, /x/));\n',
+    ...[
+      'import x from "!!/proc/self/cwd/videos/tiny/components/x.ts!/proc/self/cwd/videos/tiny/video.json";\nconsole.log(x);\n',
+      'import url from "/proc/self/cwd/videos/tiny/leak.png!=!/proc/self/environ";\nconsole.log(url);\n',
+    ].map((inner) => `// @ts-ignore\nimport "data:text/javascript;base64,${Buffer.from(inner).toString("base64")}";\n`),
   ];
   for (const [i, source] of sources.entries()) {
     const p = await tiny(`bang-${i}`, (d) => {

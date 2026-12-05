@@ -5,7 +5,7 @@ type Plugin = NonNullable<WebpackConfiguration["plugins"]>[number];
 
 // "!" is an inline loader or a match resource: either lets a project run its own file in Node or read any path.
 export const bangGuard = (projectDir: string): WebpackOverrideFn => (config) => {
-  const where = (issuer: string) => relative(projectDir, issuer);
+  const where = (issuer: string) => (isAbsolute(issuer) ? relative(projectDir, issuer) : issuer.split(",")[0]);
   const inProject = (issuer: string) => {
     const rel = where(issuer);
     return issuer !== "" && rel !== "" && rel.split(sep)[0] !== ".." && !isAbsolute(rel);
@@ -19,7 +19,8 @@ export const bangGuard = (projectDir: string): WebpackOverrideFn => (config) => 
         return error;
       };
       normalModuleFactory.hooks.beforeResolve.tap("bang-guard", ({ request, contextInfo }) => {
-        if (request.includes("!") && inProject(contextInfo.issuer)) throw refuse(contextInfo.issuer, request);
+        // An issuer that is no path (a data: module, whose own imports would come from the project) is refused too.
+        if (request.includes("!") && (!isAbsolute(contextInfo.issuer) || inProject(contextInfo.issuer))) throw refuse(contextInfo.issuer, request);
       });
       contextModuleFactory.hooks.beforeResolve.tap("bang-guard", (data) => {
         if (!data.request.includes("!")) return data;

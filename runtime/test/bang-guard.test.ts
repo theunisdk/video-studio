@@ -34,19 +34,25 @@ function bundleProject(extra: string): { status: number | null; output: string; 
   }
 }
 
-const refused: [string, string][] = [
+const dataUri = (inner: string) => `data:text/javascript;base64,${Buffer.from(inner).toString("base64")}`;
+const insideData = (inner: string) => `import "${dataUri(inner)}";\n`;
+const fromData = /data:text\/javascript;base64: import ".+" uses "!", which projects may not/;
+
+const refused: [string, string, RegExp?][] = [
   ["a match resource", `import url from "./leak.png!=!/proc/self/environ";\nconsole.log(url);\n`],
   ["an inline loader", `import x from "!!./components/x.ts!./video.json";\nconsole.log(x);\n`],
   ["a require inside try/catch", `try { console.log(require("!!./components/x.ts!./video.json")); } catch {}\n`],
   ["a context request", `console.log(require.context("!!./components/x.ts!./assets", false, /x/));\n`],
+  ["an inline loader inside a data: module", insideData(`import x from "!!/proc/self/cwd/videos/tiny/components/x.ts!/proc/self/cwd/videos/tiny/video.json";\nconsole.log(x);\n`), fromData],
+  ["a match resource inside a data: module", insideData(`import url from "/proc/self/cwd/videos/tiny/leak.png!=!/proc/self/environ";\nconsole.log(url);\n`), fromData],
 ];
 
-for (const [name, source] of refused) {
+for (const [name, source, message = /index\.ts: import ".+" uses "!", which projects may not/] of refused) {
   test(`a project import with ${name} fails the bundle`, () => {
     const r = bundleProject(source);
     assert.equal(r.loaderRan, false, "the project's file ran as a loader");
     assert.notEqual(r.status, 0, r.output);
-    assert.match(r.output, /index\.ts: import ".+" uses "!", which projects may not/);
+    assert.match(r.output, message);
   });
 }
 
