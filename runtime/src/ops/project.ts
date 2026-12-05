@@ -85,6 +85,10 @@ export function loadTimeline(spec: VideoSpec, dir: string, limits: Limits): Vide
   try {
     info = videoInfo(spec, JSON.parse(readFileSync(join(dir, "voice.json"), "utf8")));
   } catch (e) {
+    const issues = (e as { issues?: { path: PropertyKey[]; message: string }[] }).issues;
+    if (issues) {
+      throw new OpFailure("invalid_project", issues.map((i) => ({ file: "voice.json", message: `${zodPath(i.path)}: ${i.message}: call voice again` })));
+    }
     throw invalid(`${firstLine((e as Error).message)}: call voice again`, "voice.json");
   }
   const placeholders = info.timeline.scenes.filter((s) => s.placeholder).map((s) => s.id);
@@ -122,7 +126,7 @@ export function typecheck(dir: string): void {
     if (!m || !m[1].startsWith(prefix)) return [];
     return [{ file: m[1].slice(prefix.length), line: Number(m[2]), col: Number(m[3]), code: m[4], message: m[5] }];
   });
-  if (!diagnostics.length) throw new Error(`tsc failed outside the project (status ${r.status}): ${r.error?.message ?? r.stdout}${r.stderr}`);
+  if (!diagnostics.length) console.error(`tsc failed outside the project (status ${r.status}): ${r.error?.message ?? ""}${r.stdout}${r.stderr}`);
   throw new OpFailure("compile_error", diagnostics);
 }
 
