@@ -9,7 +9,7 @@ import { PROJECT_RULES, RESEARCH_RULES, unpack, VOICE_RULES, type UnpackRules } 
 import { parseEvent, resultSlot, type Slot, type VideoEvent } from "./event.js";
 import { OpFailure, scrubDiagnostics, type Diagnostic, type FailureKind } from "./failure.js";
 import { download, upload } from "./http.js";
-import { capLog } from "./log.js";
+import { capLog, redactRuntimeHeaders } from "./log.js";
 import { sweepProcesses, wipeTmp } from "./sandbox.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -234,6 +234,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
     }
     clearTimeout(timer);
     stopped = true;
+    redactRuntimeHeaders(logFile);
     const outcome = outcomeLine(failure, W, secrets);
     if (event) capLog(logFile, Math.max(0, event.limits.log_bytes - Buffer.byteLength(outcome)));
     appendFileSync(logFile, outcome);
