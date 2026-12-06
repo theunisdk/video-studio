@@ -51,7 +51,8 @@ export type Harness = {
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export async function openBrowser(opts: BrowserOptions): Promise<Harness> {
-  const browser = await chromium.launch({ args: ["--disable-dev-shm-usage"] });
+  // Lambda has no /dev/shm and no user namespaces: Playwright already passes --no-sandbox.
+  const browser = await chromium.launch({ args: ["--disable-dev-shm-usage", "--no-zygote", "--in-process-gpu"] });
   try {
     const context = await browser.newContext({
       baseURL: opts.baseURL,

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { selectComposition } from "@remotion/renderer";
+import { selectComposition, type ChromiumOptions } from "@remotion/renderer";
 import type { VideoConfig } from "remotion";
 import { bundleForRender } from "../../../scripts/bundle.js";
 import { checkDesign } from "../../../scripts/design-check.js";
@@ -136,7 +136,15 @@ export async function designCheck(info: VideoInfo): Promise<{ warnings: string[]
   return { warnings, notes };
 }
 
-const chromiumOptions = { gl: "swangle" as const };
+// Remotion's own Lambda runs Chrome in one process: in Lambda's sandbox a multi-process Chrome does not start.
+export const chromiumOptions: ChromiumOptions = { gl: "swangle", enableMultiProcessOnLinux: false };
+
+// Remotion's launch error carries Chrome's own output after its first line; the op log keeps all of it.
+export function browserError(e: unknown): string {
+  const message = (e as Error)?.message ?? String(e);
+  console.error(message);
+  return firstLine(message);
+}
 
 export const inputPropsOf = (info: VideoInfo) => ({
   videoId: info.videoId,
@@ -167,7 +175,7 @@ export async function prepare(
     const composition = await selectComposition({ serveUrl, id: spec.id, inputProps: inputPropsOf(info), chromiumOptions });
     return { spec, dir, info, frames: picked, design, serveUrl, composition };
   } catch (e) {
-    throw new OpFailure("render_error", [{ message: firstLine((e as Error).message) }]);
+    throw new OpFailure("render_error", [{ message: browserError(e) }]);
   }
 }
 
@@ -182,9 +190,9 @@ export async function stillsTo(
   dir: string,
 ): Promise<void> {
   try {
-    await renderStills({ serveUrl: p.serveUrl, composition: p.composition, inputProps: inputPropsOf(p.info), frames: p.frames, dir });
+    await renderStills({ serveUrl: p.serveUrl, composition: p.composition, inputProps: inputPropsOf(p.info), frames: p.frames, dir, chromiumOptions });
   } catch (e) {
     const frame = p.frames.find((f) => !existsSync(join(dir, `f${String(f).padStart(5, "0")}.jpg`)));
-    throw new OpFailure("render_error", [{ message: `${frame === undefined ? "contact sheet" : `frame ${frame}`}: ${firstLine((e as Error).message)}` }]);
+    throw new OpFailure("render_error", [{ message: `${frame === undefined ? "contact sheet" : `frame ${frame}`}: ${browserError(e)}` }]);
   }
 }

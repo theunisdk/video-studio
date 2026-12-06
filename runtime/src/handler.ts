@@ -63,6 +63,13 @@ export function buildResult(o: {
   };
 }
 
+// Concierge presigns every slot with content-length-range from 1, so an empty log is refused.
+export function outcomeLine(failure: OpFailure | undefined, workDir: string, secrets: string[] = []): string {
+  if (!failure) return "ok\n";
+  const first = scrubDiagnostics(failure.diagnostics, workDir, secrets)[0]?.message;
+  return `${failure.kind}${first ? `: ${first}` : ""}\n`;
+}
+
 type Done =
   | { type: "done"; ok: true; facts: Record<string, number>; outputs: { out: string; video?: string; captions?: string } }
   | { type: "done"; ok: false; kind: FailureKind; diagnostics: Diagnostic[] };
@@ -118,10 +125,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
   let unpacking: Promise<void> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
 
-  if ("failure" in parsed) {
-    failure = parsed.failure;
-    appendFileSync(logFile, `${failure.kind}: ${scrubDiagnostics(failure.diagnostics, W)[0]?.message ?? ""}\n`);
-  }
+  if ("failure" in parsed) failure = parsed.failure;
 
   const timedOut = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -220,7 +224,6 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
     }
     await sweepProcesses();
     await unpacking.catch(() => {});
-    if (event) capLog(logFile, event.limits.log_bytes);
     if (event && done?.ok && !failure) {
       try {
         await within(uploadOutputs(event, done.outputs));
@@ -231,6 +234,8 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
     }
     clearTimeout(timer);
     stopped = true;
+    appendFileSync(logFile, outcomeLine(failure, W, secrets));
+    if (event) capLog(logFile, event.limits.log_bytes);
     try {
       await send("log", logFile);
     } catch (e) {

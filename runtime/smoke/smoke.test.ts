@@ -83,10 +83,13 @@ async function rieBinary(): Promise<void> {
 }
 
 // Lambda's sandbox also runs its own processes as another user, which the handler may not kill: a root sleep
-// stands in for them, there before the handler's first sweep.
+// stands in for them, there before the handler's first sweep. Lambda has no /dev/shm, no user namespaces and
+// no capabilities beyond the setpriv here; --ipc=none removes /dev/shm, the rest close the namespaces.
 function startRuntime(name: string, fn: Fn): number {
   docker(
     "run", "-d", "--name", name, "--network", NET, "--user", "0:0", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",
+    "--ipc", "none", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--security-opt", "no-new-privileges",
+    "--ulimit", "nofile=1024:1024",
     "--entrypoint", "sh", "-v", `${CACHE}:/rie:ro`, "-p", "127.0.0.1::8080",
     "-e", "AWS_LAMBDA_FUNCTION_TIMEOUT=1800", "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`, "-e", "HOME=/home/node",
     IMAGE, "-c", "sleep infinity & exec setpriv --reuid=1000 --regid=1000 --init-groups /rie/aws-lambda-rie node --import tsx runtime/src/handler.ts",
@@ -122,6 +125,8 @@ async function checkResult(fn: Fn, op: Op, m: Minted): Promise<Result> {
   } else {
     assert.ok(doc.outputs.log, "a failed op names log");
     assert.deepEqual(doc.facts, {});
+    const last = (await store.get(m.keys.log)).toString("utf8").trimEnd().split("\n").pop() ?? "";
+    assert.ok(last === doc.failure!.kind || last.startsWith(`${doc.failure!.kind}: `), `the log does not end with the failure: ${last}`);
   }
   for (const [name, w] of Object.entries(doc.outputs)) {
     const body = await store.get(m.keys[name as keyof Minted["keys"]]);

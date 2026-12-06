@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpFailure } from "../src/failure.js";
-import { buildResult, cleanEcho } from "../src/handler.js";
+import { buildResult, cleanEcho, outcomeLine } from "../src/handler.js";
 
 const COMMIT = "a".repeat(40);
 const sha = "b".repeat(64);
@@ -75,4 +75,14 @@ test("an echo that is not a known op or op id becomes empty", () => {
   assert.equal(doc.op, "");
   assert.equal(doc.op_id, "");
   assert.deepEqual(cleanEcho({ op: "render", op_id: "op_09" }), { op: "render", op_id: "op_09" });
+});
+
+test("the log's outcome line is never empty and names a failure's first scrubbed diagnostic", () => {
+  assert.equal(outcomeLine(undefined, "/tmp/op-x"), "ok\n");
+  assert.equal(outcomeLine(new OpFailure("internal"), "/tmp/op-x"), "internal\n");
+  const failure = new OpFailure("invalid_project", [
+    { file: "video.json", message: "scenes[0].narration: key sk-1 at /tmp/op-x/videos/demo/video.json" },
+    { message: "second" },
+  ]);
+  assert.equal(outcomeLine(failure, "/tmp/op-x", ["sk-1"]), "invalid_project: scenes[0].narration: key <secret> at video.json\n");
 });

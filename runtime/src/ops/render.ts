@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { renderAndCheck, RenderStepError, writeCaptions, writeScript } from "../../../scripts/render-lib.js";
 import { pack } from "../archive.js";
 import { OpFailure } from "../failure.js";
-import { inputPropsOf, prepare, stillsTo, type OpContext, type OpResult } from "./project.js";
+import { browserError, chromiumOptions, inputPropsOf, prepare, stillsTo, type OpContext, type OpResult } from "./project.js";
 
 const fileFacts = (path: string) => {
   const buf = readFileSync(path);
@@ -33,12 +33,13 @@ export async function render(ctx: OpContext<{ version: number }>): Promise<OpRes
       outDir: "outputs",
       output: video,
       concurrency: availableParallelism(),
+      chromiumOptions,
       onProgress: (pct) => ctx.status("rendering", pct),
     });
   } catch (e) {
     if (!(e instanceof RenderStepError)) throw e;
     if (e.step === "qa") throw new OpFailure("qa_failed", e.message.split("; ").map((message) => ({ message })));
-    throw new OpFailure("render_error", [{ message: e.message.split("\n")[0] }]);
+    throw new OpFailure("render_error", [{ message: browserError(e) }]);
   }
   writeCaptions(info, captions);
   writeScript(info, join("outputs", `${name}.md`));

@@ -3,13 +3,13 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { renderMedia, renderStill } from "@remotion/renderer";
+import { renderMedia, renderStill, type ChromiumOptions } from "@remotion/renderer";
 import type { VideoConfig } from "remotion";
 import { buildCues, toSrt } from "../src/video/captions";
 import type { VideoInfo } from "../src/video/registry";
 import type { Timeline } from "../src/video/timeline";
 
-const chromiumOptions = { gl: "swangle" as const };
+const defaultChromiumOptions: ChromiumOptions = { gl: "swangle" };
 
 /** A frame 60% into each scene, plus the last frame. */
 export const defaultStillFrames = (timeline: Timeline): number[] =>
@@ -22,13 +22,14 @@ export const renderStills = async (o: {
   inputProps: Record<string, unknown>;
   frames: number[];
   dir: string;
+  chromiumOptions?: ChromiumOptions;
 }): Promise<string[]> => {
   rmSync(o.dir, { recursive: true, force: true });
   mkdirSync(o.dir, { recursive: true });
   const paths: string[] = [];
   for (const frame of o.frames) {
     const output = join(o.dir, `f${String(frame).padStart(5, "0")}.jpg`);
-    await renderStill({ serveUrl: o.serveUrl, composition: o.composition, frame, output, imageFormat: "jpeg", jpegQuality: 85, inputProps: o.inputProps, chromiumOptions, scale: 0.5 });
+    await renderStill({ serveUrl: o.serveUrl, composition: o.composition, frame, output, imageFormat: "jpeg", jpegQuality: 85, inputProps: o.inputProps, chromiumOptions: o.chromiumOptions ?? defaultChromiumOptions, scale: 0.5 });
     console.log(`still ${output}`);
     paths.push(output);
   }
@@ -60,6 +61,7 @@ export const renderAndCheck = async (o: {
   output: string;
   concurrency?: number;
   onProgress?: (percent: number) => void;
+  chromiumOptions?: ChromiumOptions;
 }): Promise<{ seconds: number; video: { codec: string; width: number; height: number }; audio: { codec: string } }> => {
   const { timeline } = o.info;
   const rawVideo = join(o.outDir, "render.raw.mp4");
@@ -77,7 +79,7 @@ export const renderAndCheck = async (o: {
         audioCodec: "aac",
         outputLocation: rawVideo,
         inputProps: o.inputProps,
-        chromiumOptions,
+        chromiumOptions: o.chromiumOptions ?? defaultChromiumOptions,
         imageFormat: "jpeg",
         jpegQuality: 92,
         concurrency: o.concurrency,
