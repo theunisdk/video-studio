@@ -138,6 +138,13 @@ export async function designCheck(info: VideoInfo): Promise<{ warnings: string[]
 
 const chromiumOptions = { gl: "swangle" as const };
 
+// Remotion's launch error and ffmpeg's carry the tool's own output after the first line; the op log keeps all of it.
+export function loggedError(e: unknown): string {
+  const message = (e as Error)?.message ?? String(e);
+  console.error(message);
+  return firstLine(message);
+}
+
 export const inputPropsOf = (info: VideoInfo) => ({
   videoId: info.videoId,
   timeline: info.timeline,
@@ -167,7 +174,7 @@ export async function prepare(
     const composition = await selectComposition({ serveUrl, id: spec.id, inputProps: inputPropsOf(info), chromiumOptions });
     return { spec, dir, info, frames: picked, design, serveUrl, composition };
   } catch (e) {
-    throw new OpFailure("render_error", [{ message: firstLine((e as Error).message) }]);
+    throw new OpFailure("render_error", [{ message: loggedError(e) }]);
   }
 }
 
@@ -185,6 +192,6 @@ export async function stillsTo(
     await renderStills({ serveUrl: p.serveUrl, composition: p.composition, inputProps: inputPropsOf(p.info), frames: p.frames, dir });
   } catch (e) {
     const frame = p.frames.find((f) => !existsSync(join(dir, `f${String(f).padStart(5, "0")}.jpg`)));
-    throw new OpFailure("render_error", [{ message: `${frame === undefined ? "contact sheet" : `frame ${frame}`}: ${firstLine((e as Error).message)}` }]);
+    throw new OpFailure("render_error", [{ message: `${frame === undefined ? "contact sheet" : `frame ${frame}`}: ${loggedError(e)}` }]);
   }
 }

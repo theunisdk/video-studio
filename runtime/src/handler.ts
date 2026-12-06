@@ -9,7 +9,7 @@ import { PROJECT_RULES, RESEARCH_RULES, unpack, VOICE_RULES, type UnpackRules } 
 import { parseEvent, resultSlot, type Slot, type VideoEvent } from "./event.js";
 import { OpFailure, scrubDiagnostics, type Diagnostic, type FailureKind } from "./failure.js";
 import { download, upload } from "./http.js";
-import { capLog } from "./log.js";
+import { capLog, redactRuntimeHeaders } from "./log.js";
 import { sweepProcesses, wipeTmp } from "./sandbox.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -61,6 +61,13 @@ export function buildResult(o: {
       ? { failure: { kind: o.failure.kind, diagnostics: scrubDiagnostics(o.failure.diagnostics, o.workDir, o.secrets) } }
       : {}),
   };
+}
+
+// Concierge presigns every slot with content-length-range from 1, so an empty log is refused.
+export function outcomeLine(failure: OpFailure | undefined, workDir: string, secrets: string[] = []): string {
+  if (!failure) return "ok\n";
+  const first = scrubDiagnostics(failure.diagnostics, workDir, secrets)[0]?.message;
+  return `${failure.kind}${first ? `: ${first}` : ""}\n`;
 }
 
 type Done =
@@ -118,10 +125,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
   let unpacking: Promise<void> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
 
-  if ("failure" in parsed) {
-    failure = parsed.failure;
-    appendFileSync(logFile, `${failure.kind}: ${scrubDiagnostics(failure.diagnostics, W)[0]?.message ?? ""}\n`);
-  }
+  if ("failure" in parsed) failure = parsed.failure;
 
   const timedOut = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -220,7 +224,6 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
     }
     await sweepProcesses();
     await unpacking.catch(() => {});
-    if (event) capLog(logFile, event.limits.log_bytes);
     if (event && done?.ok && !failure) {
       try {
         await within(uploadOutputs(event, done.outputs));
@@ -231,6 +234,11 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
     }
     clearTimeout(timer);
     stopped = true;
+    if (event) capLog(logFile, Math.max(2 * event.limits.log_bytes, 64 << 20));
+    redactRuntimeHeaders(logFile);
+    const outcome = outcomeLine(failure, W, secrets);
+    if (event) capLog(logFile, Math.max(0, event.limits.log_bytes - Buffer.byteLength(outcome)));
+    appendFileSync(logFile, outcome);
     try {
       await send("log", logFile);
     } catch (e) {

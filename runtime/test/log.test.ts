@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { capLog } from "../src/log.js";
+import { capLog, redactRuntimeHeaders } from "../src/log.js";
 
 const tmp = () => join(mkdtempSync(join(tmpdir(), "log-")), "op.log");
 
@@ -35,4 +35,29 @@ test("capLog leaves a small log alone", () => {
   writeFileSync(file, "b".repeat(500));
   capLog(file, 1000);
   assert.equal(readFileSync(file, "utf8"), "b".repeat(500));
+});
+
+test("redactRuntimeHeaders hides the Runtime API's header values and keeps everything else", () => {
+  const file = tmp();
+  const block = [
+    "Browser failed to load http://127.0.0.1:9001/2018-06-01/runtime/invocation/next (Fetch): net::ERR_FAILED",
+    "HTTP status code: 200, headers:",
+    "{",
+    '  "Content-Type": "application/json",',
+    '  "Lambda-Runtime-Aws-Request-Id": "a9796772-46c5-4e4d-856f-727aa9d76f9e",',
+    '  "Lambda-Runtime-Invoked-Function-Arn": "arn:aws:lambda:af-south-1:123456789012:function:x",',
+    '  "lambda-runtime-trace-id": "Root=1-6b158bdf;Sampled=0",',
+    '  "Lambda-Runtime-Client-Context": "{\\"custom\\":{\\"leak\\":\\"cc-secret\\"}}",',
+    '{"Lambda-Runtime-Deadline-Ms":"1796575078255","Date":"Sun"}',
+    "}",
+    "still outputs/stills/f00054.jpg — ✓",
+  ].join("\n");
+  writeFileSync(file, block);
+  redactRuntimeHeaders(file);
+  const out = readFileSync(file, "utf8");
+  assert.ok(!/a9796772|123456789012|Root=1|cc-secret|1796575078255/.test(out), out);
+  assert.match(out, /"Date":"Sun"/);
+  assert.match(out, /"Lambda-Runtime-Aws-Request-Id": "<redacted>"/);
+  assert.match(out, /"Content-Type": "application\/json"/);
+  assert.ok(out.endsWith("still outputs/stills/f00054.jpg — ✓"));
 });

@@ -126,7 +126,7 @@ export async function startMinio(name: string, network: string) {
       const post = await createPresignedPost(signer, {
         Bucket: bucket,
         Key: keys[n],
-        Conditions: [["content-length-range", 0, max[n]]],
+        Conditions: [["content-length-range", 1, max[n]]],
         Expires: o.expiresS?.[n] ?? OP_DEADLINE_S,
       });
       slots[n] = { url: post.url, fields: post.fields, max_bytes: max[n] };
