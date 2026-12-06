@@ -199,7 +199,8 @@ but never touches a project:
    and no Lambda context. Its stdout and stderr, and those of everything it starts (Remotion, Chromium's console,
    ffmpeg, the scripts' own lines), go to the op's log.
 3. When the child is done or the deadline nears, the handler, in this order: kills every process in the sandbox
-   except itself and its ancestors (a detached process from one op could otherwise watch the next); uploads the
+   that runs as its own user, except itself and its ancestors (a detached process from one op could otherwise
+   watch the next; Lambda's own processes run as another user, which it may not kill); uploads the
    outputs and the log through the slots; writes `result.json`; removes everything under `/tmp`; posts the result
    to the Runtime API as the invocation's response; and only then asks `/next` for the next op.
 
