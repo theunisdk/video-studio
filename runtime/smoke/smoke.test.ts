@@ -82,12 +82,14 @@ async function rieBinary(): Promise<void> {
   chmodSync(file, 0o755);
 }
 
+// Lambda's sandbox also runs its own processes as another user, which the handler may not kill: a root sleep
+// stands in for them, there before the handler's first sweep.
 function startRuntime(name: string, fn: Fn): number {
   docker(
-    "run", "-d", "--name", name, "--network", NET, "--user", "1000:1000", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",
-    "--entrypoint", "/rie/aws-lambda-rie", "-v", `${CACHE}:/rie:ro`, "-p", "127.0.0.1::8080",
-    "-e", "AWS_LAMBDA_FUNCTION_TIMEOUT=1800", "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`,
-    IMAGE, "node", "--import", "tsx", "runtime/src/handler.ts",
+    "run", "-d", "--name", name, "--network", NET, "--user", "0:0", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",
+    "--entrypoint", "sh", "-v", `${CACHE}:/rie:ro`, "-p", "127.0.0.1::8080",
+    "-e", "AWS_LAMBDA_FUNCTION_TIMEOUT=1800", "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`, "-e", "HOME=/home/node",
+    IMAGE, "-c", "sleep infinity & exec setpriv --reuid=1000 --regid=1000 --init-groups /rie/aws-lambda-rie node --import tsx runtime/src/handler.ts",
   );
   return Number(docker("port", name, "8080/tcp").split("\n")[0].split(":").pop());
 }
@@ -198,11 +200,11 @@ async function tiny(name: string, edit?: (dir: string) => void, voiced = true): 
   return project(await pack(tinyDir(name, edit)), voiced ? { voice: await tinyVoice() } : {});
 }
 
-const procs = async (name: string) =>
+const procs = async (name: string, uid = 1000) =>
   (
     await dockerAsync(
       "exec", "--user", "1000:1000", name, "sh", "-c",
-      `for p in /proc/[0-9]*; do i=\${p#/proc/}; [ "$i" = "$$" ] && continue; c=$(tr '\\0' ' ' < $p/cmdline 2>/dev/null) || continue; [ -n "$c" ] && echo "$i $c"; done`,
+      `for p in /proc/[0-9]*; do i=\${p#/proc/}; [ "$i" = "$$" ] && continue; [ "$(awk '/^Uid:/ { print $2 }' $p/status 2>/dev/null)" = ${uid} ] || continue; c=$(tr '\\0' ' ' < $p/cmdline 2>/dev/null) || continue; [ -n "$c" ] && echo "$i $c"; done`,
     )
   ).stdout.split("\n").map((l) => l.trimEnd()).filter(Boolean);
 
@@ -227,6 +229,9 @@ async function assertIdle(name: string) {
   assert.equal(left.length, 2, `processes left after the op:\n${left.join("\n")}`);
   assert.match(left[0], /^1 \/rie\/aws-lambda-rie /);
   assert.match(left[1], /^\d+ node --import tsx runtime\/src\/handler\.ts$/);
+  const root = await procs(name, 0);
+  assert.equal(root.length, 1, `root processes after the op:\n${root.join("\n")}`);
+  assert.match(root[0], /^\d+ sleep infinity$/, "the root process is gone");
   assert.equal((await dockerAsync("exec", "--user", "1000:1000", name, "ls", "-A", "/tmp")).stdout, "", "/tmp is not empty after the op");
 }
 
