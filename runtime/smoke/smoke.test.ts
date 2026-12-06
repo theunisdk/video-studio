@@ -198,11 +198,11 @@ async function tiny(name: string, edit?: (dir: string) => void, voiced = true): 
   return project(await pack(tinyDir(name, edit)), voiced ? { voice: await tinyVoice() } : {});
 }
 
-const procs = async (name: string) =>
+const procs = async (name: string, uid = 1000) =>
   (
     await dockerAsync(
       "exec", "--user", "1000:1000", name, "sh", "-c",
-      `for p in /proc/[0-9]*; do i=\${p#/proc/}; [ "$i" = "$$" ] && continue; c=$(tr '\\0' ' ' < $p/cmdline 2>/dev/null) || continue; [ -n "$c" ] && echo "$i $c"; done`,
+      `for p in /proc/[0-9]*; do i=\${p#/proc/}; [ "$i" = "$$" ] && continue; [ "$(awk '/^Uid:/ { print $2 }' $p/status 2>/dev/null)" = ${uid} ] || continue; c=$(tr '\\0' ' ' < $p/cmdline 2>/dev/null) || continue; [ -n "$c" ] && echo "$i $c"; done`,
     )
   ).stdout.split("\n").map((l) => l.trimEnd()).filter(Boolean);
 
@@ -227,6 +227,7 @@ async function assertIdle(name: string) {
   assert.equal(left.length, 2, `processes left after the op:\n${left.join("\n")}`);
   assert.match(left[0], /^1 \/rie\/aws-lambda-rie /);
   assert.match(left[1], /^\d+ node --import tsx runtime\/src\/handler\.ts$/);
+  assert.ok((await procs(name, 0)).some((l) => /^\d+ sleep infinity$/.test(l)), "the sweep killed another user's process");
   assert.equal((await dockerAsync("exec", "--user", "1000:1000", name, "ls", "-A", "/tmp")).stdout, "", "/tmp is not empty after the op");
 }
 
@@ -269,6 +270,12 @@ before(async () => {
   store = await startMinio(MINIO, NET);
   ports.studio = startRuntime(STUDIO, "studio");
   ports.voice = startRuntime(VOICE, "voice");
+  // Lambda's own processes in the sandbox run as another user, which the handler may not kill. RIE starts the
+  // handler on the first invoke, so these are there for its first sweep too.
+  for (const name of [STUDIO, VOICE]) {
+    docker("exec", "--user", "0:0", "-d", name, "sleep", "infinity");
+    assert.ok(!(await procs(name)).some((l) => l.includes("handler.ts")), "the handler started before the first invoke");
+  }
   for (const f of [join(REPO, "videos/getting-started/video.json"), join(RUNTIME, "smoke/fixtures/tiny/video.json")]) {
     narration.push(...JSON.parse(readFileSync(f, "utf8")).scenes.map((s: { narration: string }) => s.narration));
   }
