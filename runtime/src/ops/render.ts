@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { renderAndCheck, RenderStepError, writeCaptions, writeScript } from "../../../scripts/render-lib.js";
 import { pack } from "../archive.js";
 import { OpFailure } from "../failure.js";
-import { loggedError, chromiumOptions, inputPropsOf, prepare, stillsTo, type OpContext, type OpResult } from "./project.js";
+import { inputPropsOf, loggedError, prepare, stillsTo, type OpContext, type OpResult } from "./project.js";
 
 const fileFacts = (path: string) => {
   const buf = readFileSync(path);
@@ -33,7 +33,6 @@ export async function render(ctx: OpContext<{ version: number }>): Promise<OpRes
       outDir: "outputs",
       output: video,
       concurrency: availableParallelism(),
-      chromiumOptions,
       onProgress: (pct) => ctx.status("rendering", pct),
     });
   } catch (e) {
