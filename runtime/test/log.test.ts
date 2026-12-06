@@ -47,13 +47,16 @@ test("redactRuntimeHeaders hides the Runtime API's header values and keeps every
     '  "Lambda-Runtime-Aws-Request-Id": "a9796772-46c5-4e4d-856f-727aa9d76f9e",',
     '  "Lambda-Runtime-Invoked-Function-Arn": "arn:aws:lambda:af-south-1:123456789012:function:x",',
     '  "lambda-runtime-trace-id": "Root=1-6b158bdf;Sampled=0",',
+    '  "Lambda-Runtime-Client-Context": "{\\"custom\\":{\\"leak\\":\\"cc-secret\\"}}",',
+    '{"Lambda-Runtime-Deadline-Ms":"1796575078255","Date":"Sun"}',
     "}",
     "still outputs/stills/f00054.jpg — ✓",
   ].join("\n");
   writeFileSync(file, block);
   redactRuntimeHeaders(file);
   const out = readFileSync(file, "utf8");
-  assert.ok(!/a9796772|123456789012|Root=1/.test(out), out);
+  assert.ok(!/a9796772|123456789012|Root=1|cc-secret|1796575078255/.test(out), out);
+  assert.match(out, /"Date":"Sun"/);
   assert.match(out, /"Lambda-Runtime-Aws-Request-Id": "<redacted>"/);
   assert.match(out, /"Content-Type": "application\/json"/);
   assert.ok(out.endsWith("still outputs/stills/f00054.jpg — ✓"));

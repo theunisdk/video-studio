@@ -8,7 +8,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg fonts-noto-color-emoji fonts-dejavu-core ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /usr/local/libexec \
-  && mv /usr/bin/setpriv /usr/local/libexec/setpriv
+  && dpkg-divert --local --rename --divert /usr/local/libexec/setpriv --add /usr/bin/setpriv
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright KOKORO_CACHE_DIR=/opt/kokoro VIDEO_STUDIO_COMMIT=$VIDEO_STUDIO_COMMIT
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0

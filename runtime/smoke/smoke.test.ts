@@ -509,7 +509,7 @@ test("6. /next from the page and the <Audio> source neither takes an event nor e
   console.log(`# /next probe render: ${kind(render)} in ${render.wallMs} ms, ${JSON.stringify(render.doc.failure ?? render.doc.facts)}`);
   assert.ok(["ok", "render_error"].includes(kind(render)), `the probe render failed before rendering: ${JSON.stringify(render.doc.failure)}`);
   assert.match(midOp, /^200 /, "the mid-op GET /next did not run");
-  console.log(`# GET /next mid-op from inside the sandbox (status, request-id header, body op_id): ${midOp}; X-Amz in the op log: ${(await render.text("log")).includes("X-Amz")}`);
+  console.log(`# GET /next mid-op from inside the sandbox (status, request-id header, body op_id): ${midOp}; X-Amz in the op log: ${(await render.text("log")).includes("X-Amz")}; redacted Runtime API headers: ${(await render.text("log")).split("<redacted>").length - 1}`);
   assert.doesNotMatch(await render.text("log"), /"Lambda-Runtime-[A-Za-z-]+"\s*:\s*"(?!<redacted>")/i, "the op log has a Runtime API header value");
   assert.equal(render.doc.op_id, render.m.opId);
   assert.deepEqual(JSON.parse(render.response), render.doc, "the invocation's response is not this op's result");

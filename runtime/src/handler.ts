@@ -234,6 +234,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
     }
     clearTimeout(timer);
     stopped = true;
+    if (event) capLog(logFile, Math.max(2 * event.limits.log_bytes, 64 << 20));
     redactRuntimeHeaders(logFile);
     const outcome = outcomeLine(failure, W, secrets);
     if (event) capLog(logFile, Math.max(0, event.limits.log_bytes - Buffer.byteLength(outcome)));
