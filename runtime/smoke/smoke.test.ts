@@ -82,12 +82,14 @@ async function rieBinary(): Promise<void> {
   chmodSync(file, 0o755);
 }
 
+// Lambda's sandbox also runs its own processes as another user, which the handler may not kill: a root sleep
+// stands in for them, there before the handler's first sweep.
 function startRuntime(name: string, fn: Fn): number {
   docker(
-    "run", "-d", "--name", name, "--network", NET, "--user", "1000:1000", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",
-    "--entrypoint", "/rie/aws-lambda-rie", "-v", `${CACHE}:/rie:ro`, "-p", "127.0.0.1::8080",
-    "-e", "AWS_LAMBDA_FUNCTION_TIMEOUT=1800", "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`,
-    IMAGE, "node", "--import", "tsx", "runtime/src/handler.ts",
+    "run", "-d", "--name", name, "--network", NET, "--user", "0:0", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",
+    "--entrypoint", "sh", "-v", `${CACHE}:/rie:ro`, "-p", "127.0.0.1::8080",
+    "-e", "AWS_LAMBDA_FUNCTION_TIMEOUT=1800", "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`, "-e", "HOME=/home/node",
+    IMAGE, "-c", "sleep infinity & exec setpriv --reuid=1000 --regid=1000 --init-groups /rie/aws-lambda-rie node --import tsx runtime/src/handler.ts",
   );
   return Number(docker("port", name, "8080/tcp").split("\n")[0].split(":").pop());
 }
@@ -272,12 +274,6 @@ before(async () => {
   store = await startMinio(MINIO, NET);
   ports.studio = startRuntime(STUDIO, "studio");
   ports.voice = startRuntime(VOICE, "voice");
-  // Lambda's own processes in the sandbox run as another user, which the handler may not kill. RIE starts the
-  // handler on the first invoke, so these are there for its first sweep too.
-  for (const name of [STUDIO, VOICE]) {
-    docker("exec", "--user", "0:0", "-d", name, "sleep", "infinity");
-    assert.ok(!(await procs(name)).some((l) => l.includes("handler.ts")), "the handler started before the first invoke");
-  }
   for (const f of [join(REPO, "videos/getting-started/video.json"), join(RUNTIME, "smoke/fixtures/tiny/video.json")]) {
     narration.push(...JSON.parse(readFileSync(f, "utf8")).scenes.map((s: { narration: string }) => s.narration));
   }
