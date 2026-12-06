@@ -227,7 +227,9 @@ async function assertIdle(name: string) {
   assert.equal(left.length, 2, `processes left after the op:\n${left.join("\n")}`);
   assert.match(left[0], /^1 \/rie\/aws-lambda-rie /);
   assert.match(left[1], /^\d+ node --import tsx runtime\/src\/handler\.ts$/);
-  assert.ok((await procs(name, 0)).some((l) => /^\d+ sleep infinity$/.test(l)), "the sweep killed another user's process");
+  const root = await procs(name, 0);
+  assert.equal(root.length, 1, `root processes after the op:\n${root.join("\n")}`);
+  assert.match(root[0], /^\d+ sleep infinity$/, "the root process is gone");
   assert.equal((await dockerAsync("exec", "--user", "1000:1000", name, "ls", "-A", "/tmp")).stdout, "", "/tmp is not empty after the op");
 }
 
