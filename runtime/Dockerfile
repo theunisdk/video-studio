@@ -3,9 +3,12 @@ FROM node:24.23.0-bookworm-slim
 ARG VIDEO_STUDIO_COMMIT
 RUN echo "$VIDEO_STUDIO_COMMIT" | grep -Eqx '[0-9a-f]{40}' || { echo "VIDEO_STUDIO_COMMIT must be a 40-hex commit" >&2; exit 1; }
 
+# Remotion launches Chrome through setpriv whenever it is on PATH, and Lambda refuses setpriv's PR_SET_KEEPCAPS.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg fonts-noto-color-emoji fonts-dejavu-core ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && mkdir -p /usr/local/libexec \
+  && mv /usr/bin/setpriv /usr/local/libexec/setpriv
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright KOKORO_CACHE_DIR=/opt/kokoro VIDEO_STUDIO_COMMIT=$VIDEO_STUDIO_COMMIT
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0

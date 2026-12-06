@@ -84,15 +84,18 @@ async function rieBinary(): Promise<void> {
 
 // Lambda's sandbox also runs its own processes as another user, which the handler may not kill: a root sleep
 // stands in for them, there before the handler's first sweep. Lambda has no /dev/shm, no user namespaces and no
-// capabilities: --ipc none removes /dev/shm, and SETUID and SETGID are kept only for the setpriv that starts it.
+// capabilities, and refuses PR_SET_KEEPCAPS: --ipc none removes /dev/shm, the keep_caps_locked securebit refuses
+// PR_SET_KEEPCAPS, and SETUID, SETGID and SETPCAP are kept only for the setpriv that starts the handler.
 function startRuntime(name: string, fn: Fn): number {
   docker(
     "run", "-d", "--name", name, "--network", NET, "--user", "0:0", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",
-    "--ipc", "none", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--security-opt", "no-new-privileges",
-    "--ulimit", "nofile=1024:1024",
+    "--ipc", "none", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "SETPCAP",
+    "--security-opt", "no-new-privileges", "--ulimit", "nofile=1024:1024",
     "--entrypoint", "sh", "-v", `${CACHE}:/rie:ro`, "-p", "127.0.0.1::8080",
     "-e", "AWS_LAMBDA_FUNCTION_TIMEOUT=1800", "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`, "-e", "HOME=/home/node",
-    IMAGE, "-c", "sleep infinity & exec setpriv --reuid=1000 --regid=1000 --init-groups /rie/aws-lambda-rie node --import tsx runtime/src/handler.ts",
+    IMAGE, "-c",
+    "sleep infinity & exec $(command -v setpriv || echo /usr/local/libexec/setpriv) --reuid=1000 --regid=1000 --init-groups " +
+      "--securebits +keep_caps_locked /rie/aws-lambda-rie node --import tsx runtime/src/handler.ts",
   );
   return Number(docker("port", name, "8080/tcp").split("\n")[0].split(":").pop());
 }
