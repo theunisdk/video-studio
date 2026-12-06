@@ -139,8 +139,8 @@ export async function designCheck(info: VideoInfo): Promise<{ warnings: string[]
 // Remotion's own Lambda runs Chrome in one process: in Lambda's sandbox a multi-process Chrome does not start.
 export const chromiumOptions: ChromiumOptions = { gl: "swangle", enableMultiProcessOnLinux: false };
 
-// Remotion's launch error carries Chrome's own output after its first line; the op log keeps all of it.
-export function browserError(e: unknown): string {
+// Remotion's launch error and ffmpeg's carry the tool's own output after the first line; the op log keeps all of it.
+export function loggedError(e: unknown): string {
   const message = (e as Error)?.message ?? String(e);
   console.error(message);
   return firstLine(message);
@@ -175,7 +175,7 @@ export async function prepare(
     const composition = await selectComposition({ serveUrl, id: spec.id, inputProps: inputPropsOf(info), chromiumOptions });
     return { spec, dir, info, frames: picked, design, serveUrl, composition };
   } catch (e) {
-    throw new OpFailure("render_error", [{ message: browserError(e) }]);
+    throw new OpFailure("render_error", [{ message: loggedError(e) }]);
   }
 }
 
@@ -193,6 +193,6 @@ export async function stillsTo(
     await renderStills({ serveUrl: p.serveUrl, composition: p.composition, inputProps: inputPropsOf(p.info), frames: p.frames, dir, chromiumOptions });
   } catch (e) {
     const frame = p.frames.find((f) => !existsSync(join(dir, `f${String(f).padStart(5, "0")}.jpg`)));
-    throw new OpFailure("render_error", [{ message: `${frame === undefined ? "contact sheet" : `frame ${frame}`}: ${browserError(e)}` }]);
+    throw new OpFailure("render_error", [{ message: `${frame === undefined ? "contact sheet" : `frame ${frame}`}: ${loggedError(e)}` }]);
   }
 }

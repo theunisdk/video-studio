@@ -83,8 +83,8 @@ async function rieBinary(): Promise<void> {
 }
 
 // Lambda's sandbox also runs its own processes as another user, which the handler may not kill: a root sleep
-// stands in for them, there before the handler's first sweep. Lambda has no /dev/shm, no user namespaces and
-// no capabilities beyond the setpriv here; --ipc=none removes /dev/shm, the rest close the namespaces.
+// stands in for them, there before the handler's first sweep. Lambda has no /dev/shm, no user namespaces and no
+// capabilities: --ipc none removes /dev/shm, and SETUID and SETGID are kept only for the setpriv that starts it.
 function startRuntime(name: string, fn: Fn): number {
   docker(
     "run", "-d", "--name", name, "--network", NET, "--user", "0:0", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",

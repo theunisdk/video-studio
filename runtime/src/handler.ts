@@ -234,8 +234,9 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
     }
     clearTimeout(timer);
     stopped = true;
-    appendFileSync(logFile, outcomeLine(failure, W, secrets));
-    if (event) capLog(logFile, event.limits.log_bytes);
+    const outcome = outcomeLine(failure, W, secrets);
+    if (event) capLog(logFile, Math.max(0, event.limits.log_bytes - Buffer.byteLength(outcome)));
+    appendFileSync(logFile, outcome);
     try {
       await send("log", logFile);
     } catch (e) {
