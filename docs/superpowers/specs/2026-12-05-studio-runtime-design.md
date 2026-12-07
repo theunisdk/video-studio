@@ -21,8 +21,8 @@ writes from, and how the image is built at a pinned commit.
 
 **The contract.** The seams between the three sides are fixed by Concierge's contract `concierge-video/1`,
 `docs/superpowers/specs/2026-12-05-concierge-video-contract.md` at concierge commit
-`b3d0ce708403b343e2a96ea2af98de19d7117e81`, sha256
-`c988ac5e084ef3495c48218abed7d33b991dbe402683ffaf2eef9f5419514250`. This spec adopts it and cites it by section
+`c03069146b88c93e15c4c264a2a72ebb34785fee`, sha256
+`e855cfcae9be66730df103379090e94b8889fd8babce745592ffc124bd54d34a`. This spec adopts it and cites it by section
 (contract §4.3 and so on). It uses the contract's words: a **project** is one video (`videos/<id>/` locally), an
 **op** is one invocation of the runtime on a project. The **project archive** is the agent's files for it.
 
@@ -198,9 +198,9 @@ but never touches a project:
    bundle, the renderer's downloads and the browser profiles all land there. The child gets no URL, no request id
    and no Lambda context. Its stdout and stderr, and those of everything it starts (Remotion, Chromium's console,
    ffmpeg, the scripts' own lines), go to the op's log.
-3. When the child is done or the deadline nears, the handler, in this order: kills every process in the sandbox
-   that runs as its own user, except itself and its ancestors (a detached process from one op could otherwise
-   watch the next; Lambda's own processes run as another user, which it may not kill); uploads the
+3. When the child is done or the deadline nears, the handler, in this order: kills the child's process group (the
+   child leads its own group, so this takes everything it started; a process that calls `setsid` leaves the group,
+   a risk the owner accepted); uploads the
    outputs and the log through the slots; writes `result.json`; removes everything under `/tmp`; posts the result
    to the Runtime API as the invocation's response; and only then asks `/next` for the next op.
 
@@ -503,7 +503,7 @@ duration limit is a ceiling, not a target.
 
 ## Constraints
 
-- The contract `concierge-video/1` (concierge `b3d0ce70`, sha256 `c988ac5e…9514250`). A change to it goes through
+- The contract `concierge-video/1` (concierge `c0306914`, sha256 `e855cfca…124bd54d34a`). A change to it goes through
   the PM (contract, Status).
 - This repo's `CLAUDE.md`: no video other than the two public examples is committed, renders never overwrite,
   no keys in files, `pnpm typecheck` before rendering. The runtime, the guide and the docs name no client, brand
@@ -576,6 +576,6 @@ duration limit is a ceiling, not a target.
 - With the owner's cuts: no `guide` op, no capture merge, no full-page JPEG, no frames pulled from the MP4, no
   `stills.json`, and of the import guard only the rule against `!` in a project import or context request, which
   keeps wall 1 true.
-  The process sweep after each op stays.
+  After each op the handler kills the op's process group.
 - `function_timeout_s` 1,800 with `max_duration_s` 180, or 900 with 120, sent as data in the event.
 - The render's version is numbered by Concierge and sent as `params.version`.

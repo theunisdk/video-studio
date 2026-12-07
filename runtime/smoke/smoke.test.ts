@@ -82,10 +82,10 @@ async function rieBinary(): Promise<void> {
   chmodSync(file, 0o755);
 }
 
-// Lambda's sandbox also runs its own processes as another user, which the handler may not kill: a root sleep
-// stands in for them, there before the handler's first sweep. Lambda has no /dev/shm, no user namespaces and no
-// capabilities, and refuses PR_SET_KEEPCAPS: --ipc none removes /dev/shm, the keep_caps_locked securebit refuses
-// PR_SET_KEEPCAPS, and SETUID, SETGID and SETPCAP are kept only for the setpriv that starts the handler.
+// Lambda's sandbox also runs its own processes as another user, which the handler must leave alone: a root sleep
+// stands in for them. Lambda has no /dev/shm, no user namespaces and no capabilities, and refuses PR_SET_KEEPCAPS:
+// --ipc none removes /dev/shm, the keep_caps_locked securebit refuses PR_SET_KEEPCAPS, and SETUID, SETGID and
+// SETPCAP are kept only for the setpriv that starts the handler.
 function startRuntime(name: string, fn: Fn): number {
   docker(
     "run", "-d", "--name", name, "--network", NET, "--user", "0:0", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",
@@ -444,7 +444,7 @@ test('5. imports with "!" fail bundle_error and the loader never runs', LONG, as
       writeFileSync(join(d, "assets/x.png"), "x");
       appendFileSync(join(d, "index.ts"), source);
     });
-    // Read through the container's root from the host: a docker exec racing the sweep is a root process it cannot kill.
+    // Read through the container's root from the host, so the sampling adds no process to the sandbox.
     const marker = `/proc/${docker("inspect", "-f", "{{.State.Pid}}", STUDIO)}/root/tmp/loader-ran`;
     let done = false;
     let samples = 0;
@@ -539,18 +539,9 @@ test("7. unreadable inputs, an expired slot and the wrong function", LONG, async
   assert.equal(kind(wrong), "op_not_allowed");
 });
 
-test("8. a detached process and a killed child leave nothing behind", LONG, async () => {
-  const detached = await run("studio", "stills", {
-    project: await tiny("detached"),
-    during: async () => {
-      await waitForChild();
-      docker("exec", "--user", "1000:1000", "-d", STUDIO, "setsid", "sleep", "600");
-      await sleep(500);
-      const seen = await procs(STUDIO);
-      assert.ok(seen.some((l) => /^\d+ sleep 600$/.test(l)), `the detached sleep did not start:\n${seen.join("\n")}`);
-    },
-  });
-  assert.equal(kind(detached), "ok", await detached.text("log"));
+test("8. an op and a killed child leave nothing behind", LONG, async () => {
+  const ok = await run("studio", "stills", { project: await tiny("idle") });
+  assert.equal(kind(ok), "ok", await ok.text("log"));
   await assertIdle(STUDIO);
 
   const killed = await run("studio", "stills", {
