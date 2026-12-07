@@ -198,11 +198,13 @@ but never touches a project:
    bundle, the renderer's downloads and the browser profiles all land there. The child gets no URL, no request id
    and no Lambda context. Its stdout and stderr, and those of everything it starts (Remotion, Chromium's console,
    ffmpeg, the scripts' own lines), go to the op's log.
-3. When the child is done or the deadline nears, the handler, in this order: kills the child's process group (the
-   child leads its own group, so this takes everything it started; a process that calls `setsid` leaves the group,
-   a risk the owner accepted); uploads the
+3. When the child is done or the deadline nears, the handler, in this order: stops the child (SIGTERM if it is
+   still running, up to 2 s for it to exit, then SIGKILL to its process group, which the child leads); uploads the
    outputs and the log through the slots; writes `result.json`; removes everything under `/tmp`; posts the result
    to the Runtime API as the invocation's response; and only then asks `/next` for the next op.
+   Remotion and Playwright start their browsers in a session of their own and kill them on SIGTERM. A process that
+   calls `setsid`, or a browser whose child ignored SIGTERM or had already died, escapes the group: a risk the owner
+   accepted.
 
 The image is read-only, so the bundle runs with webpack caching off (`enableCaching: false`; otherwise it writes
 into `node_modules/.cache`), Playwright finds its browser through `PLAYWRIGHT_BROWSERS_PATH` (not under `HOME`),
@@ -253,7 +255,7 @@ So the boundary is not "the credentials are unreachable" but "nothing in reach i
    `require.context("../videos", ...)` has none. The rule sees each request after webpack has parsed it. Reading files through `file:` or a path is left alone: what it can
    reach is worth nothing beyond this op (1, 2 and 4).
 4. **Nothing survives an op** (wall 4): the process model above. One op's child, and anything it started, is
-   dead and `/tmp` is empty before the next op's event is fetched.
+   dead and `/tmp` is empty before the next op's event is fetched, except what escapes the group (step 3 above).
 5. **The Runtime API cannot be turned on another op.** The handler fetches the next event only after step 3
    above, and the child has no request id, so it cannot answer for the op. That a GET to `/next` from the child
    or the page while an op is in flight gets no other op's event is what the Runtime API's one-invocation-at-a-time
@@ -548,8 +550,8 @@ duration limit is a ceiling, not a target.
   - an op with a `research` input that will not download fails `url_expired` or `internal`, not as if it were
     absent; an op whose `out` slot has expired fails `url_expired` naming `slots.out`; an op on the wrong
     function fails `op_not_allowed`;
-  - an op that starts a detached process leaves nothing running when the next op starts, and `/tmp` is empty
-    between ops;
+  - an op, a killed child, and an op that times out with its browser running leave nothing running when the next
+    op starts, and `/tmp` is empty between ops;
   - the handler makes no S3 call but through the event's URLs, and nothing it writes to CloudWatch contains a URL
     or project content.
 - Deployed by Concierge's Terraform to a test account, a 3-minute neon-3D test video renders in under 15 minutes,
@@ -576,6 +578,6 @@ duration limit is a ceiling, not a target.
 - With the owner's cuts: no `guide` op, no capture merge, no full-page JPEG, no frames pulled from the MP4, no
   `stills.json`, and of the import guard only the rule against `!` in a project import or context request, which
   keeps wall 1 true.
-  After each op the handler kills the op's process group.
+  After each op the handler stops the op's child and SIGKILLs its process group.
 - `function_timeout_s` 1,800 with `max_duration_s` 180, or 900 with 120, sent as data in the event.
 - The render's version is numbered by Concierge and sent as `params.version`.

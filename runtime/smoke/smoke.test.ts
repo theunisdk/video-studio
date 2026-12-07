@@ -86,13 +86,13 @@ async function rieBinary(): Promise<void> {
 // stands in for them. Lambda has no /dev/shm, no user namespaces and no capabilities, and refuses PR_SET_KEEPCAPS:
 // --ipc none removes /dev/shm, the keep_caps_locked securebit refuses PR_SET_KEEPCAPS, and SETUID, SETGID and
 // SETPCAP are kept only for the setpriv that starts the handler.
-function startRuntime(name: string, fn: Fn): number {
+function startRuntime(name: string, fn: Fn, timeoutS = 1800): number {
   docker(
     "run", "-d", "--name", name, "--network", NET, "--user", "0:0", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",
     "--ipc", "none", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "SETPCAP",
     "--security-opt", "no-new-privileges", "--ulimit", "nofile=1024:1024",
     "--entrypoint", "sh", "-v", `${CACHE}:/rie:ro`, "-p", "127.0.0.1::8080",
-    "-e", "AWS_LAMBDA_FUNCTION_TIMEOUT=1800", "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`, "-e", "HOME=/home/node",
+    "-e", `AWS_LAMBDA_FUNCTION_TIMEOUT=${timeoutS}`, "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`, "-e", "HOME=/home/node",
     IMAGE, "-c",
     "sleep infinity & exec $(command -v setpriv || echo /usr/local/libexec/setpriv) --reuid=1000 --regid=1000 --init-groups " +
       "--securebits +keep_caps_locked /rie/aws-lambda-rie node --import tsx runtime/src/handler.ts",
@@ -539,7 +539,7 @@ test("7. unreadable inputs, an expired slot and the wrong function", LONG, async
   assert.equal(kind(wrong), "op_not_allowed");
 });
 
-test("8. an op and a killed child leave nothing behind", LONG, async () => {
+test("8. an op, a killed child and a timed-out op's browser leave nothing behind", LONG, async () => {
   const ok = await run("studio", "stills", { project: await tiny("idle") });
   assert.equal(kind(ok), "ok", await ok.text("log"));
   await assertIdle(STUDIO);
@@ -555,6 +555,32 @@ test("8. an op and a killed child leave nothing behind", LONG, async () => {
   assert.equal(kind(killed), "internal");
   assert.ok(killed.doc.outputs.log);
   await assertIdle(STUDIO);
+
+  // Remotion starts the browser in a session of its own, outside the child's group: only the child's SIGTERM
+  // handler takes it down. A 120 s function times the op out at 90 s, with the page held open by delayRender.
+  const short = `vsr-short-${PID}`;
+  const studio = ports.studio;
+  ports.studio = startRuntime(short, "studio", 120);
+  try {
+    let browser = false;
+    const held = await run("studio", "stills", {
+      project: await tiny("held", (d) =>
+        appendFileSync(join(d, "Video.tsx"), `\nimport { delayRender } from "remotion";\ndelayRender("held", { timeoutInMilliseconds: 600_000 });\n`),
+      ),
+      during: async () => {
+        for (let i = 0; i < 1_200 && !browser; i += 1) {
+          browser = (await procs(short)).some((l) => /chrome/i.test(l));
+          if (!browser) await sleep(100);
+        }
+      },
+    });
+    assert.ok(browser, `the browser never started:\n${await held.text("log")}`);
+    assert.equal(kind(held), "timeout", await held.text("log"));
+    await assertIdle(short);
+  } finally {
+    ports.studio = studio;
+    docker("rm", "-f", short);
+  }
 });
 
 test("9. CloudWatch lines carry only op, op_id, outcome and timings", async () => {

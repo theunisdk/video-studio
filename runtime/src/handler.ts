@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { fork, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, copyFileSync, cpSync, createReadStream, mkdtempSync, openSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -10,7 +10,7 @@ import { parseEvent, resultSlot, type Slot, type VideoEvent } from "./event.js";
 import { OpFailure, scrubDiagnostics, type Diagnostic, type FailureKind } from "./failure.js";
 import { download, upload } from "./http.js";
 import { capLog, redactRuntimeHeaders } from "./log.js";
-import { killGroup, wipeTmp } from "./sandbox.js";
+import { stopOp, wipeTmp } from "./sandbox.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "../..");
@@ -124,7 +124,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
   let phase = "starting";
   let unpacking: Promise<void> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
-  let childPid: number | undefined;
+  let opChild: ChildProcess | undefined;
 
   if ("failure" in parsed) failure = parsed.failure;
 
@@ -173,7 +173,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
       stdio: ["ignore", logFd, logFd, "ipc"],
       detached: true,
     });
-    childPid = child.pid;
+    opChild = child;
     closeSync(logFd);
     let statusN = 0;
     let statusChain = Promise.resolve();
@@ -225,7 +225,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
         failure = asFailure(e);
       }
     }
-    killGroup(childPid);
+    await stopOp(opChild);
     await unpacking.catch(() => {});
     if (event && done?.ok && !failure) {
       try {
