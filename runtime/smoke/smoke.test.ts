@@ -82,17 +82,17 @@ async function rieBinary(): Promise<void> {
   chmodSync(file, 0o755);
 }
 
-// Lambda's sandbox also runs its own processes as another user, which the handler may not kill: a root sleep
-// stands in for them, there before the handler's first sweep. Lambda has no /dev/shm, no user namespaces and no
-// capabilities, and refuses PR_SET_KEEPCAPS: --ipc none removes /dev/shm, the keep_caps_locked securebit refuses
-// PR_SET_KEEPCAPS, and SETUID, SETGID and SETPCAP are kept only for the setpriv that starts the handler.
-function startRuntime(name: string, fn: Fn): number {
+// Lambda's sandbox also runs its own processes as another user, which the handler must leave alone: a root sleep
+// stands in for them. Lambda has no /dev/shm, no user namespaces and no capabilities, and refuses PR_SET_KEEPCAPS:
+// --ipc none removes /dev/shm, the keep_caps_locked securebit refuses PR_SET_KEEPCAPS, and SETUID, SETGID and
+// SETPCAP are kept only for the setpriv that starts the handler.
+function startRuntime(name: string, fn: Fn, timeoutS = 1800): number {
   docker(
     "run", "-d", "--name", name, "--network", NET, "--user", "0:0", "--read-only", "--tmpfs", "/tmp:rw,exec,size=6g,mode=1777",
     "--ipc", "none", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "SETPCAP",
     "--security-opt", "no-new-privileges", "--ulimit", "nofile=1024:1024",
     "--entrypoint", "sh", "-v", `${CACHE}:/rie:ro`, "-p", "127.0.0.1::8080",
-    "-e", "AWS_LAMBDA_FUNCTION_TIMEOUT=1800", "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`, "-e", "HOME=/home/node",
+    "-e", `AWS_LAMBDA_FUNCTION_TIMEOUT=${timeoutS}`, "-e", `CONCIERGE_VIDEO_FUNCTION=${fn}`, "-e", "HOME=/home/node",
     IMAGE, "-c",
     "sleep infinity & exec $(command -v setpriv || echo /usr/local/libexec/setpriv) --reuid=1000 --regid=1000 --init-groups " +
       "--securebits +keep_caps_locked /rie/aws-lambda-rie node --import tsx runtime/src/handler.ts",
@@ -232,9 +232,20 @@ async function waitForChild() {
   assert.fail("the op's child never started");
 }
 
+const ppid = async (name: string, pid: string) =>
+  (await dockerAsync("exec", name, "cat", `/proc/${pid}/stat`)).stdout.replace(/^.*\) /s, "").split(" ")[1];
+
+// The handler's own tsx keeps an esbuild service for the handler's modules; it never sees a project.
 async function assertIdle(name: string) {
-  const left = await procs(name);
-  assert.equal(left.length, 2, `processes left after the op:\n${left.join("\n")}`);
+  const all = await procs(name);
+  const handler = all.find((l) => /^\d+ node --import tsx runtime\/src\/handler\.ts$/.test(l))?.split(" ")[0];
+  const left: string[] = [];
+  for (const l of all) {
+    const [pid] = l.split(" ");
+    if (/ --service=[\d.]+ --ping$/.test(l) && /\/esbuild /.test(l) && (await ppid(name, pid)) === handler) continue;
+    left.push(l);
+  }
+  assert.equal(left.length, 2, `processes left after the op:\n${all.join("\n")}`);
   assert.match(left[0], /^1 \/rie\/aws-lambda-rie /);
   assert.match(left[1], /^\d+ node --import tsx runtime\/src\/handler\.ts$/);
   const root = await procs(name, 0);
@@ -444,7 +455,7 @@ test('5. imports with "!" fail bundle_error and the loader never runs', LONG, as
       writeFileSync(join(d, "assets/x.png"), "x");
       appendFileSync(join(d, "index.ts"), source);
     });
-    // Read through the container's root from the host: a docker exec racing the sweep is a root process it cannot kill.
+    // Read through the container's root from the host, so the sampling adds no process to the sandbox.
     const marker = `/proc/${docker("inspect", "-f", "{{.State.Pid}}", STUDIO)}/root/tmp/loader-ran`;
     let done = false;
     let samples = 0;
@@ -539,18 +550,9 @@ test("7. unreadable inputs, an expired slot and the wrong function", LONG, async
   assert.equal(kind(wrong), "op_not_allowed");
 });
 
-test("8. a detached process and a killed child leave nothing behind", LONG, async () => {
-  const detached = await run("studio", "stills", {
-    project: await tiny("detached"),
-    during: async () => {
-      await waitForChild();
-      docker("exec", "--user", "1000:1000", "-d", STUDIO, "setsid", "sleep", "600");
-      await sleep(500);
-      const seen = await procs(STUDIO);
-      assert.ok(seen.some((l) => /^\d+ sleep 600$/.test(l)), `the detached sleep did not start:\n${seen.join("\n")}`);
-    },
-  });
-  assert.equal(kind(detached), "ok", await detached.text("log"));
+test("8. an op, a killed child and a timed-out op's browser leave nothing behind", LONG, async () => {
+  const ok = await run("studio", "stills", { project: await tiny("idle") });
+  assert.equal(kind(ok), "ok", await ok.text("log"));
   await assertIdle(STUDIO);
 
   const killed = await run("studio", "stills", {
@@ -564,6 +566,34 @@ test("8. a detached process and a killed child leave nothing behind", LONG, asyn
   assert.equal(kind(killed), "internal");
   assert.ok(killed.doc.outputs.log);
   await assertIdle(STUDIO);
+
+  // Remotion starts the browser in a session of its own, outside the child's group: only the child's SIGTERM
+  // handler takes it down. A 120 s function times the op out at 90 s; each of ten stills holds its page for 20 s,
+  // under Remotion's own 30 s limit.
+  const short = `vsr-short-${PID}`;
+  const studio = ports.studio;
+  ports.studio = startRuntime(short, "studio", 120);
+  try {
+    let browser = false;
+    const held = await run("studio", "stills", {
+      project: await tiny("held", (d) =>
+        appendFileSync(join(d, "Video.tsx"), `\nimport { continueRender, delayRender } from "remotion";\nconst held = delayRender("held");\nsetTimeout(() => continueRender(held), 20_000);\n`),
+      ),
+      params: { frames: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] },
+      during: async () => {
+        for (let i = 0; i < 1_200 && !browser; i += 1) {
+          browser = (await procs(short)).some((l) => /chrome/i.test(l));
+          if (!browser) await sleep(100);
+        }
+      },
+    });
+    assert.ok(browser, `the browser never started:\n${await held.text("log")}`);
+    assert.equal(kind(held), "timeout", await held.text("log"));
+    await assertIdle(short);
+  } finally {
+    ports.studio = studio;
+    docker("rm", "-f", short);
+  }
 });
 
 test("9. CloudWatch lines carry only op, op_id, outcome and timings", async () => {

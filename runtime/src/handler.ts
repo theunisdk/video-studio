@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { fork, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, copyFileSync, cpSync, createReadStream, mkdtempSync, openSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -10,7 +10,7 @@ import { parseEvent, resultSlot, type Slot, type VideoEvent } from "./event.js";
 import { OpFailure, scrubDiagnostics, type Diagnostic, type FailureKind } from "./failure.js";
 import { download, upload } from "./http.js";
 import { capLog, redactRuntimeHeaders } from "./log.js";
-import { sweepProcesses, wipeTmp } from "./sandbox.js";
+import { stopOp, wipeTmp } from "./sandbox.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "../..");
@@ -124,6 +124,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
   let phase = "starting";
   let unpacking: Promise<void> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
+  let opChild: ChildProcess | undefined;
 
   if ("failure" in parsed) failure = parsed.failure;
 
@@ -170,7 +171,9 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
       execArgv: ["--import", "tsx"],
       env: { ...process.env, TMPDIR: W, HOME: W },
       stdio: ["ignore", logFd, logFd, "ipc"],
+      detached: true,
     });
+    opChild = child;
     closeSync(logFd);
     let statusN = 0;
     let statusChain = Promise.resolve();
@@ -222,7 +225,7 @@ export async function runOp(raw: unknown, deadlineMs: number): Promise<ResultDoc
         failure = asFailure(e);
       }
     }
-    await sweepProcesses();
+    await stopOp(opChild);
     await unpacking.catch(() => {});
     if (event && done?.ok && !failure) {
       try {
@@ -276,7 +279,6 @@ export async function main(): Promise<void> {
   if (!api) throw new Error("AWS_LAMBDA_RUNTIME_API is not set: the handler runs only inside Lambda");
   if (!["studio", "voice"].includes(process.env.CONCIERGE_VIDEO_FUNCTION ?? "")) throw new Error("CONCIERGE_VIDEO_FUNCTION must be studio or voice");
   if (!/^[0-9a-f]{40}$/.test(process.env.VIDEO_STUDIO_COMMIT ?? "")) throw new Error("VIDEO_STUDIO_COMMIT must be 40 hex");
-  await sweepProcesses();
   wipeTmp();
   for (;;) {
     const next = await call(api, "GET", "/2018-06-01/runtime/invocation/next");
